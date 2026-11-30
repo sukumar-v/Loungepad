@@ -36,8 +36,8 @@ artifacts/
 .vscode/*
 !.vscode/extensions.json
 
-# Claude Code local settings (launch.json is shared project config and IS tracked)
-.claude/settings.local.json
+# Claude Code's own folder (settings, preview servers, worktrees): local tooling, not the project
+.claude/
 
 # Test / coverage results
 [Tt]est[Rr]esult*/

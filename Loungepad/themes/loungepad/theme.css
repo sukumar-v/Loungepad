@@ -47,8 +47,8 @@
 
    Six columns across the 1760px between the gutters: (1760 - 5x28) / 6 = 270.
 
-   OPTIONS. theme.json declares four, and they arrive as --tv-cols and --tv-peek on the root and
-   as data-theme-labels / data-theme-dim-art on <html>. Every fallback below is the option's
+   OPTIONS. theme.json declares five, and they arrive as --tv-cols and --tv-peek on the root and
+   as data-theme-box-art / data-theme-labels / data-theme-dim-art on <html>. Every fallback below is the option's
    default, so the theme reads the same with or without them. "Row slide" went with the slide:
    the page moves on the app's own scroll spring now, like every other list.
 
@@ -516,6 +516,34 @@ html[data-theme-labels="true"] .tv-tile.focused .tv-name { opacity: 1; }
     0 30px 60px -20px color-mix(in srgb, var(--bg-deep) 96%, transparent),
     0 0 70px -10px color-mix(in srgb, var(--accent) 42%, transparent);
 }
+
+/* ---------------------------------------------------------------- box art --
+   "Box art" (off by default): every tile, the recents' as well as the grid's, is the game's 2:3
+   cover instead of its 1.75:1 tile art. The template carries both; this decides which is drawn.
+
+   Three more across than the "Tiles across" count, so the boxes come out at Shelf's size: nine
+   at the default six is (1760 - 8 x 28) / 9 = 171 wide and 256 tall, against Shelf's 174 x 261.
+   At six across a cover would be 270 x 405 and the recents row alone would take half the view.
+   The dock is derived from --art-h, so it grows to 332 and the hero gives up the difference.
+
+   Box art is drawn to be cropped, so it is `cover` (as Shelf draws it) and has no bed. A game
+   with no cover has no .tv-box and keeps its tile art, fitted into the portrait box over the
+   blurred bed, which is a better answer than the initials. */
+.tv-box { display: none; }
+html[data-theme-box-art="true"] .tv { --cols: 9; --art-h: calc(var(--tile-w) * 1.5); }
+html[data-theme-box-art="true"][data-theme-columns="5"] .tv { --cols: 8; }
+html[data-theme-box-art="true"][data-theme-columns="7"] .tv { --cols: 10; }
+html[data-theme-box-art="true"] .tv-box {
+  display: block;
+  position: absolute; inset: 0;
+  background-size: cover; background-position: center; background-repeat: no-repeat;
+}
+html[data-theme-box-art="true"] .tv-art:has(> .tv-box) > :is(.tv-bed, .tv-img) { display: none; }
+html[data-theme-box-art="true"] .tv-tile.uninstalled .tv-box { filter: grayscale(0.65) brightness(0.6); }
+/* A box is too narrow for the share and the caption side by side along the bottom, so the share
+   goes to the top left, opposite the star. */
+html[data-theme-box-art="true"] .tv-ach { bottom: auto; top: 8px; }
+html[data-theme-box-art="true"] .tv-tile.focused .tv-off { padding-left: 12px; }
 
 /* The add-game tile keeps the built-in markup, so give it the tile's footprint. */
 .tv-shelf .grid-item.add-tile {

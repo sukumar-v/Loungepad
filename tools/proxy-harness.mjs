@@ -75,6 +75,11 @@ globalThis.fetch = async (url, init = {}) => {
     if (u.includes("/games/steam/")) return body(u.endsWith("/440") ? { data: { id: 9, name: "Steam Game" } } : { success: false }, u.endsWith("/440") ? 200 : 404);
     trace.sgdbUrls.push(u);
     if (u.includes("dimensions=512x512") && u.includes("/game/9?")) return body({ data: [] });
+    if (u.includes("dimensions=920x430")) return body({ data: [
+      { url: "https://img.example/t1.png", thumb: "https://img.example/t1s.png", width: 920, height: 430, style: "alternate", author: { name: "someone", steam64: "765" } },
+      { url: "https://img.example/t2.png", width: 460, height: 215, style: "no_logo", author: { name: "other" } },
+      { nope: true },
+    ] });
     return body({ data: [{ url: "https://img.example/a.png" }] });
   }
   throw new Error(`unexpected fetch ${u}`);
@@ -158,6 +163,29 @@ r = await get("/v1/square?title=Known%20Game");
 check("square HIT", r.status === 200 && r.cache === "HIT");
 r = await get("/v1/square?appid=440&title=Steam%20Game");
 check("a game with no square is a 404, cached by app id", r.status === 404 && !!row("square:v7:steam:440"));
+
+// The gallery: the artwork picker's list, one cache key per shape, a week's expiry, and nothing of
+// the uploader passed on but a name.
+r = await get("/v1/gallery?title=Known%20Game&kind=tile");
+check("gallery tile MISS lists every grid", r.status === 200 && r.cache === "MISS" && r.body.name === "Known Game" && r.body.items.length === 2, JSON.stringify(r.body).slice(0, 120));
+check("gallery items carry url, thumb, size, style and author name only",
+  JSON.stringify(r.body.items[0]) === JSON.stringify({ url: "https://img.example/t1.png", thumb: "https://img.example/t1s.png", width: 920, height: 430, style: "alternate", author: "someone" }));
+check("gallery asks for landscape grids, static and safe", trace.sgdbUrls.some(x => x.endsWith("/grids/game/7?dimensions=920x430,460x215&types=static&nsfw=false&humor=false")));
+k = row("gallery-tile:v7:known game");
+check("gallery stored with a 7-day expiry", k && Math.abs(k.expires - (now() + 7 * D)) < 5, k && `${k.expires - now()}s`);
+r = await get("/v1/gallery?title=Known%20Game&kind=cover");
+check("gallery cover is its own key", r.status === 200 && r.cache === "MISS" && !!row("gallery-cover:v7:known game")
+  && trace.sgdbUrls.some(x => x.includes("dimensions=600x900,342x482,660x930")));
+r = await get("/v1/gallery?title=Known%20Game&kind=tile");
+check("gallery HIT", r.status === 200 && r.cache === "HIT" && r.body.items.length === 2);
+check("gallery refuses another kind", (await get("/v1/gallery?title=Known%20Game&kind=logo")).status === 400
+  && (await get("/v1/gallery?title=Known%20Game&kind=toString")).status === 400);
+r = await get("/v1/gallery?title=Known%20Game&kind=hero");
+check("gallery hero asks for heroes, static and safe", r.status === 200 && !!row("gallery-hero:v7:known game")
+  && trace.sgdbUrls.some(x => x.endsWith("/heroes/game/7?types=static&nsfw=false&humor=false")), trace.sgdbUrls.slice(-1)[0]);
+r = await get("/v1/gallery?title=Known%20Game&kind=square");
+check("gallery square asks for square grids", r.status === 200
+  && trace.sgdbUrls.some(x => x.endsWith("/grids/game/7?dimensions=512x512,1024x1024&types=static&nsfw=false&humor=false")));
 
 // The rate limit: counted on misses only, 429 with Retry-After, hits still served.
 ip = "198.51.100.9"; limit = 2;

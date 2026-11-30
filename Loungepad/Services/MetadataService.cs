@@ -27,7 +27,7 @@ namespace Loungepad.Services;
 /// machine with no network -- or no credentials -- simply keeps the art the scanner copied out of
 /// Steam's local cache.
 /// </summary>
-public class MetadataService
+public partial class MetadataService
 {
     // Steam's store endpoint is undocumented and rate limited at roughly 200 requests per 5
     // minutes per IP. A library big enough to matter is fetched once and then not again for a

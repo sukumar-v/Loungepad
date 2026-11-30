@@ -227,6 +227,7 @@ function repaintFocus() {
   else if (collectOpen) renderCollect();
   else if (manageOpen) renderManage();
   else if (choiceState) renderChoice();
+  else if (artPick) paintArtFocus();
   else if (modsState) renderMods();
   else if (confirmState) renderConfirm();
   else if (panelState) renderPanel();
@@ -1608,6 +1609,11 @@ let sessionState = null;                 // { session, samples, unlocks, from }
 let dayState = null;                     // { key, idx } -- the Stats overview's Day sheet
 let formState = null;                    // { kind, kicker, title, sub, rows, idx, onClose } -- see openForm
 let panelState = null;                   // { kind, render, act, key, back, start, focus, foot, onClose } -- see openPanel
+let artPick = null;                      // the artwork picker (artpicker.js): { gameId, slot, looks, items, filters, focus, ... }
+/* Elements applyArt has drawn, with the fit it was told to use (null: decided per picture). Kept
+   so the artwork picker can tell a box whose fit is decided per picture from one a theme's CSS
+   fixes (artLook). Here rather than in artpicker.js: applyArt runs while this file boots. */
+const artTargets = new WeakMap();
 // The first-run setup (onboarding.js), a view like Settings. Declared here for the same reason.
 let onboardState = null;                 // { step, from, info, vortex, pinPoll } -- see openOnboarding
 let statsUi = { tab: "overview", pane: "nav", idx: 0, period: "30d", achSort: "progress", from: "library", day: null };
@@ -1691,21 +1697,36 @@ function artUrl(name) {
   return HOST ? `https://loungepad.data/covers/${encodeURIComponent(name)}` : name;
 }
 
-function coverUrl(g) { return artUrl(g.coverFile); }
+/* The key the theme in use keeps its art picks under (Game.ThemeArt on the host, UiBridge.ThemeArtKey):
+   its id, "shelf" for none. */
+function themeArtKey() {
+  const t = String((S.settings && S.settings.theme) || "").toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 40);
+  return t || "shelf";
+}
+
+/* The picture picked for a slot (tile, cover, square, hero) under the theme in use, or null. Each
+   theme keeps its own picks, because themes draw the same slot in different boxes: switching back
+   to a theme finds what was picked there. Without one the slot's own field is used. */
+function pickedArt(g, slot) {
+  const picks = g && g.themeArt;
+  return picks ? picks[themeArtKey() + "/" + slot] || null : null;
+}
+
+function coverUrl(g) { return artUrl(pickedArt(g, "cover") || g.coverFile); }
 
 /* A square picture, fetched only for a theme that asks for {{square}} (themeview.js). */
-function squareUrl(g) { return artUrl(g.squareFile); }
+function squareUrl(g) { return artUrl(pickedArt(g, "square") || g.squareFile); }
 
 /* The ~16:9 tile art. Falls back to the portrait cover so a landscape tile is never empty, but
    never to the hero: a 3:1 backdrop centre-cropped into a tile shows background, not the game. */
-function bannerUrl(g) { return artUrl(g.bannerFile) || coverUrl(g); }
+function bannerUrl(g) { return artUrl(pickedArt(g, "tile") || g.bannerFile) || coverUrl(g); }
 
 /* The wide backdrop. Falls back to the tile, which is at least landscape, and then stops.
    NOT to the portrait cover: 2:3 art hung across a screen at its own aspect is a tall narrow
    column of box art, and because the backdrop follows the highlight, walking along a row of
    tiles made the picture behind them change shape every time it landed on a game with no hero.
    A flat colour is a better answer than a cover in a slot that is not for covers. */
-function heroUrl(g) { return artUrl(g.heroFile) || artUrl(g.bannerFile); }
+function heroUrl(g) { return artUrl(pickedArt(g, "hero") || g.heroFile) || artUrl(g.bannerFile); }
 
 /*
  * Everything that could go behind a whole screen, best first.
@@ -1723,7 +1744,7 @@ function heroUrl(g) { return artUrl(g.heroFile) || artUrl(g.bannerFile); }
  * the right answer to a picture that will not load is the next one down, not a flat colour.
  */
 function backdropUrls(g) {
-  return [artUrl(g.heroFile), artUrl(g.backdropFile), artUrl(g.bannerFile)].filter(Boolean);
+  return [artUrl(pickedArt(g, "hero")), artUrl(g.heroFile), artUrl(g.backdropFile), artUrl(g.bannerFile)].filter(Boolean);
 }
 
 function backdropUrl(g) { return backdropUrls(g)[0] || null; }
@@ -1750,7 +1771,10 @@ function filmKey(g, url) {
 /* Art the user picked by hand. The host writes it under a "custom_" name precisely so nothing
    else can ever write that name, which makes the prefix a reliable answer to "did somebody
    choose this?" -- and therefore to "is there anything to undo?". */
-function isCustomArt(file) { return typeof file === "string" && file.startsWith("custom_"); }
+function isCustomArt(file) {
+  // The preview has no files: its picks are URLs marked with #custom_ (mockHandle's artApply).
+  return typeof file === "string" && (file.startsWith("custom_") || (!HOST && file.endsWith("#custom_")));
+}
 
 function hashHue(str) {
   let h = 0;
@@ -1869,6 +1893,7 @@ function artFit(el, w, h) {
 const artSizes = new Map();
 
 function applyArt(g, el, url, fit) {
+  artTargets.set(el, fit || null);
   if (!url) { paintPlaceholder(g, el); setArtAspect(el, 0, 0); return; }
   const known = artSizes.get(url);
   if (known) setArtAspect(el, known.w, known.h);
@@ -2839,7 +2864,7 @@ let hWheelAccum = 0;
 
 function overlayOpen() {
   return inputOpen || filterOpen || !!gameMenu || collectOpen || manageOpen || !!choiceState || !!modsState || !!confirmState || guideOpen || !!mediaView
-    || !!captureState || !!keyPick || !!achState || !!actState || !!sessionState || !!dayState || !!formState || !!panelState;
+    || !!captureState || !!keyPick || !!achState || !!actState || !!sessionState || !!dayState || !!formState || !!panelState || !!artPick;
 }
 
 window.addEventListener("wheel", (e) => {
@@ -5585,7 +5610,7 @@ function gameMenuItems() {
   if (!g) return [];
   const running = S.gameRunning && S.runningGameId === g.id;
   // A fixed order, whatever the game: View game first, then what gets you playing (Resume,
-  // Install, the other stores), then the rest. Art is changed from the detail page's Manage.
+  // Install, the other stores), then the rest. Change artwork is here and under Manage alike.
   const top = [];
   // A theme that has the whole game on one screen says so with --menu-view-game: none, and its
   // menu has no row that only leads to a page of the same.
@@ -5626,6 +5651,7 @@ function gameMenuItems() {
     action: () => { const f = gameMenu.from; closeGameMenu(); openAchievements(g.id, f); } });
   items.push({ label: "Stats", icon: "chart", sub: g.sessions > 0 || g.playtimeMinutes > 0 ? `${g.sessions || 0} session${g.sessions === 1 ? "" : "s"} · ${fmtPlaytime(g.playtimeMinutes)}` : "Nothing yet · log a session played elsewhere",
     action: () => { const f = gameMenu.from; closeGameMenu(); openActivity(g.id, f); } });
+  items.push(changeArtworkItem(g, () => closeGameMenu()));
   items.push(
     // Hiding is done to the whole game: hiding only the Steam copy would just bring the Xbox one
     // out from behind it as a tile of its own.
@@ -5645,6 +5671,15 @@ function gameMenuItems() {
     action: () => { send({ cmd: "removeGame", id: g.id }); closeGameMenu(); },
   });
   return items;
+}
+
+/* The row that opens the artwork picker, in the game menu (Y) and in Manage. */
+function changeArtworkItem(g, close) {
+  return {
+    label: "Change artwork", icon: "image",
+    sub: "Tiles, icons and backgrounds · from Steam, SteamGridDB, IGDB or your own",
+    action: () => { close(); openArtPicker(g.id); },
+  };
 }
 
 function renderGameMenu() {
@@ -5835,28 +5870,10 @@ function manageItems() {
       action: () => { closeManage(); openMods(g.id); },
     });
   }
-  // Two pictures, two entries. They are different shapes and they appear in different places, so
-  // one "change artwork" that set both would put whichever file was chosen into a slot it is the
-  // wrong shape for. The subtitles say where each one shows up, because "cover" and "tile" are
-  // our words for them and nobody else's.
-  items.push({
-    label: "Change tile art", icon: "image", sub: "Library tiles · 1.75:1",
-    action: () => { send({ cmd: "pickCover", id: g.id, slot: "tile" }); closeManage(); },
-  });
-  items.push({
-    label: "Change cover art", icon: "image", sub: "Portrait box art · 2:3",
-    action: () => { send({ cmd: "pickCover", id: g.id, slot: "cover" }); closeManage(); },
-  });
-  // Only once there is something to undo. A picked file outranks every source for good -- see
-  // Assign -- so without this there is no way back to the fetched art short of editing the JSON.
-  if (isCustomArt(g.bannerFile)) items.push({
-    label: "Use the fetched tile art again", icon: "refresh",
-    action: () => { send({ cmd: "resetArt", id: g.id, slot: "tile" }); closeManage(); },
-  });
-  if (isCustomArt(g.coverFile)) items.push({
-    label: "Use the fetched cover again", icon: "refresh",
-    action: () => { send({ cmd: "resetArt", id: g.id, slot: "cover" }); closeManage(); },
-  });
+  // One window for both pictures, a tab each (artpicker.js): they are different shapes in different
+  // places, so the window never lets one slot's pick land in the other. Going back to the fetched
+  // art is a tile in it, shown once a picture of the user's own is in use.
+  items.push(changeArtworkItem(g, () => closeManage()));
   if (g.manual) items.push({
     label: "Remove from library", icon: "trash", danger: true,
     action: () => { send({ cmd: "removeGame", id: g.id }); closeManage(); switchView(detailReturn); },
@@ -7112,6 +7129,8 @@ function handleInput(btn, src) {
   if (collectOpen) { collectInput(btn); return; }
   if (manageOpen) { manageInput(btn); return; }
   if (choiceState) { choiceInput(btn); return; }
+  // The artwork picker: its filter lists (the choice above) and the link's text field open over it.
+  if (artPick) { artInput(btn); return; }
   if (modsState) { modsInput(btn); return; }
   if (panelState) { panelInput(btn); return; }
   // The session's charts sit over a game's Stats sheet or a day's timeline; the achievements
@@ -7314,6 +7333,7 @@ function handleHostMessage(m) {
       if (filterOpen) renderFilter();
       if (choiceState) renderChoice();
       if (modsState) renderMods();
+      if (artPick) renderArtPicker();
       if (view === "stats") renderStats();
       if (achState) renderAchievements();
       if (actState) renderActivity();
@@ -7609,6 +7629,11 @@ function handleHostMessage(m) {
     case "toast":
       toast(m.message);
       break;
+    // The artwork picker's candidates, a source at a time, and what came of a pick.
+    case "artChoices": onArtChoices(m); break;
+    case "artApplied": onArtApplied(m); break;
+    case "artBusy": onArtBusy(m); break;
+    case "artWebSearch": onArtWebSearch(m); break;
   }
 }
 
@@ -8625,6 +8650,9 @@ function mockHandle(msg) {
     if (mockHandle._titles) games.forEach(x => { if (mockHandle._titles[x.id]) x.title = mockHandle._titles[x.id]; });
     if (mockHandle._emus) games.forEach(x => { if (mockHandle._emus[x.id] !== undefined) x.emulatorId = mockHandle._emus[x.id] || null; });
     if (mockHandle._fav) games.forEach(x => { if (mockHandle._fav[x.id] !== undefined) x.favorite = mockHandle._fav[x.id]; });
+    // Art picked in the artwork picker, per theme, as the host keeps it (Game.ThemeArt). In the
+    // preview a "file" is a URL, which artUrl passes on.
+    if (mockHandle._art) games.forEach(x => { if (mockHandle._art[x.id]) x.themeArt = { ...mockHandle._art[x.id] }; });
     if (mockHandle._running) { S.gameRunning = true; S.runningGameId = mockHandle._running; }
   if (mockHandle._hidden) games.forEach(x => { if (mockHandle._hidden[x.id] !== undefined) x.hidden = mockHandle._hidden[x.id]; });
     handleHostMessage({
@@ -8751,6 +8779,100 @@ function mockHandle(msg) {
       const media = [1, 2, 3, 4, 5, 6].map(n => ({ kind: "image", url: `https://picsum.photos/seed/${seed}g${n}/1920/1080`, thumb: `https://picsum.photos/seed/${seed}g${n}/600/338` }));
       setTimeout(() => handleHostMessage({ type: "media", id: msg.id, media }), 900);
     }
+  } else if (msg.cmd === "artChoices") {
+    // What the host gathers, in the shapes each source really has: Steam's 616x353 capsule and
+    // 460x215 header, its 600x900 cover, its 3840x1240 hero and 1920x1080 screenshots;
+    // SteamGridDB's 2.14:1 grids, 2:3 grids, squares and heroes in a few styles; IGDB's cover,
+    // artwork and screenshots; a store picture. Each source answers a little after the last.
+    const g = S.games.find(x => x.id === msg.id);
+    if (!g) return;
+    const seed = g.title.toLowerCase().replace(/[^a-z]/g, "");
+    const pic = (k, w, h) => `https://picsum.photos/seed/${seed}${k}/${w}/${h}`;
+    const slot = msg.slot, theme = msg.theme || "shelf";
+    const picks = (mockHandle._art && mockHandle._art[g.id]) || {};
+    const field = { tile: g.bannerFile, cover: g.coverFile, square: g.squareFile, hero: g.heroFile }[slot];
+    const cur = picks[theme + "/" + slot] || field;
+    const pc = cur ? [{ source: "pc", file: cur, label: "In use", current: true }] : [];
+    for (const [k, f] of Object.entries(picks))
+      if (k.endsWith("/" + slot) && !k.startsWith(theme + "/") && f !== cur) pc.push({ source: "pc", file: f, label: "Picked under", theme: k.split("/")[0] });
+    const styles = ["alternate", "blurred", "white_logo", "material", "no_logo"];
+    const sgdbShape = { tile: (i) => i % 3 === 2 ? [460, 215] : [920, 430], cover: (i) => i % 4 === 3 ? [342, 482] : [600, 900],
+      square: (i) => i % 2 ? [512, 512] : [1024, 1024], hero: () => [1920, 620] }[slot];
+    const steam = {
+      tile: [{ source: "steam", url: pic("cap", 616, 353), width: 616, height: 353, label: "Capsule" }, { source: "steam", url: pic("head", 460, 215), width: 460, height: 215, label: "Header" }],
+      cover: [{ source: "steam", url: pic("lib", 600, 900), width: 600, height: 900, label: "Library cover" }, { source: "steam", url: pic("hcap", 374, 448), width: 374, height: 448, label: "Store capsule" }],
+      square: [],
+      hero: [{ source: "steam", url: pic("hero2x", 3840, 1240), thumb: pic("hero2x", 960, 310), width: 3840, height: 1240, label: "Library hero" },
+        ...[1, 2, 3, 4].map(n => ({ source: "steam", url: pic("shot" + n, 1920, 1080), thumb: pic("shot" + n, 600, 338), width: 1920, height: 1080, label: "Screenshot" }))],
+    }[slot];
+    const igdb = {
+      tile: [{ source: "igdb", url: pic("igdbart", 1280, 720), label: "Artwork" }],
+      cover: [{ source: "igdb", url: pic("igdbcov", 528, 704), label: "Cover" }],
+      square: [],
+      hero: [{ source: "igdb", url: pic("igdbart", 1280, 720), label: "Artwork" }, ...[1, 2].map(n => ({ source: "igdb", url: pic("ishot" + n, 1280, 720), label: "Screenshot" }))],
+    }[slot];
+    const answers = [
+      ["pc", pc],
+      ["store", slot === "cover" ? [{ source: "store", url: pic("store", 480, 720), label: `${g.platform} store` }] : []],
+      ["steam", steam],
+      ["steamgriddb", Array.from({ length: slot === "hero" ? 10 : 16 }, (_, i) => {
+        const [w, h] = sgdbShape(i);
+        return { source: "steamgriddb", url: pic(`g${slot}${i}`, w, h), thumb: pic(`g${slot}${i}`, Math.round(w / 2), Math.round(h / 2)), width: w, height: h, style: styles[i % styles.length], author: ["northwind", "pixelwren", "M. Ortega"][i % 3] };
+      })],
+      ["igdb", igdb],
+    ];
+    answers.forEach(([source, items], i) => setTimeout(() =>
+      handleHostMessage({ type: "artChoices", id: g.id, slot, source, items, done: false }), 120 + i * 260));
+    setTimeout(() => handleHostMessage({ type: "artChoices", id: g.id, slot, source: "done", items: [], done: true }), 120 + answers.length * 260);
+  } else if (msg.cmd === "artApply" || msg.cmd === "pickCover" || msg.cmd === "resetArt") {
+    const slot = msg.slot || "cover", key = (msg.theme || "shelf") + "/" + slot;
+    mockHandle._art = mockHandle._art || {};
+    const a = mockHandle._art[msg.id] = mockHandle._art[msg.id] || {};
+    if (msg.cmd === "resetArt") { delete a[key]; pushState(); toast("Back to the fetched artwork"); return; }
+    // The host writes a custom_ file; the preview has no files, so the URL stands in, marked as
+    // the user's own the way the name would be.
+    const shape = { tile: "616/353", cover: "600/900", square: "512/512", hero: "1920/620" }[slot];
+    const file = msg.cmd === "pickCover" ? `https://picsum.photos/seed/device${Date.now()}/${shape}#custom_`
+      : (msg.file || msg.url).replace(/#custom_$/, "") + "#custom_";
+    if (msg.cmd === "artApply" && msg.url) handleHostMessage({ type: "artBusy", id: msg.id, slot, busy: true });
+    setTimeout(() => {
+      a[key] = file;
+      if (msg.cmd === "artApply" && msg.url) handleHostMessage({ type: "artBusy", id: msg.id, slot, busy: false });
+      pushState();
+      handleHostMessage({ type: "artApplied", id: msg.id, slot, file });
+    }, msg.cmd === "pickCover" ? 300 : 500);
+  } else if (msg.cmd === "artWebSearch") {
+    // What a web search gives: around a hundred pictures from all over the web, some of them the
+    // game's art and some not, with their sizes, and only of the tab's shape (the host asks the
+    // engine for it and checks again, WebImageSearch.ShapeFor). Forty stand-ins here. Google's
+    // robot check is simulated on the third Google search, answered by Bing as on the host.
+    const g = S.games.find(x => x.id === msg.id);
+    if (!g) return;
+    const query = msg.query || artDefaultQuery(g.title, msg.slot);
+    let engine = msg.engine === "google" ? "google" : "bing", note = null;
+    if (engine === "google") {
+      mockHandle._google = (mockHandle._google || 0) + 1;
+      if (mockHandle._google >= 3) { engine = "bing"; note = "Google asked to check this is not a robot, so these are from Bing"; }
+    }
+    handleHostMessage({ type: "artWebSearch", id: g.id, slot: msg.slot, query, engine, searching: true, error: null });
+    const shapes = {
+      tile: [[616, 353], [920, 430], [460, 215], [1280, 720], [800, 450], [1024, 500]],
+      cover: [[600, 900], [800, 1200], [700, 1000], [528, 748], [342, 482], [1000, 1500]],
+      square: [[512, 512], [1000, 1000], [256, 256], [800, 760], [1024, 1024], [600, 620]],
+      hero: [[1920, 1080], [3840, 2160], [1920, 620], [2560, 1440], [3840, 1240], [1920, 800]],
+    }[msg.slot] || [[1280, 720]];
+    const sites = ["wikimedia.org", "nintendo.com", "displate.com", "fandom.com", "igdb.com", "steamstatic.com"];
+    const seed = (query + g.id + engine).toLowerCase().replace(/[^a-z]/g, "").slice(0, 28);
+    const items = Array.from({ length: 40 }, (_, i) => {
+      const [w, h] = shapes[i % shapes.length];
+      return { source: "web", engine, url: `https://picsum.photos/seed/${seed}web${i}/${w}/${h}`, thumb: `https://picsum.photos/seed/${seed}web${i}/${Math.round(w / 4)}/${Math.round(h / 4)}`, width: w, height: h, label: sites[i % sites.length] };
+    });
+    setTimeout(() => {
+      handleHostMessage({ type: "artChoices", id: g.id, slot: msg.slot, source: "web", done: false, replace: true, items });
+      handleHostMessage({ type: "artWebSearch", id: g.id, slot: msg.slot, query, engine, searching: false, error: null, note });
+    }, 900);
+  } else if (msg.cmd === "artChoicesStop") {
+    // nothing to stop in the preview
   } else if (msg.cmd === "launch") {
     toast("(preview) would launch " + msg.id);
   } else if (msg.cmd === "toggleFavorite") {

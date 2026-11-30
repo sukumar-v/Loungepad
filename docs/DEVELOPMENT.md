@@ -17,6 +17,14 @@ no focus guarding) instead of the full-screen TV mode.
 The UI can also be previewed in a plain browser (it self-mocks sample data when not hosted in
 WebView2): serve `Loungepad/ui/` with any static server and open `index.html`.
 
+## Branches and releases
+
+- **`develop`** is where work lands. Feature branches merge into it, and nothing is pushed to
+  `main` directly.
+- **`main`** is what has been released. Once a release is published from `develop` (its tag on
+  `develop`'s commit), `develop` is merged into `main` through a pull request.
+- Release notes live in `release-notes\v<version>.md` and become the GitHub release's text.
+
 To build what goes on a release:
 
 ```powershell

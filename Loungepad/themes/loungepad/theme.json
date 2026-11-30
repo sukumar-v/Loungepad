@@ -1,7 +1,7 @@
 {
   "name": "Loungepad",
   "author": "Loungepad",
-  "version": "4.6",
+  "version": "4.7",
   "description": "Full-bleed art, recents in a row, the grid on the way down",
   "tokens": {
     "--bg": "#05070B",
@@ -14,9 +14,16 @@
   },
   "settings": [
     {
+      "id": "box-art",
+      "name": "Box art",
+      "hint": "Every tile, the recents included, shows the game's portrait box art instead of its landscape tile art",
+      "type": "toggle",
+      "default": false
+    },
+    {
       "id": "columns",
       "name": "Tiles across",
-      "hint": "How many tiles fit in a row of the grid. Fewer are larger; the recents row shows the same number",
+      "hint": "How many tiles fit in a row of the grid. Fewer are larger; the recents row shows the same number. Box art is narrower, so three more fit",
       "type": "select",
       "options": ["5", "6", "7"],
       "labels": { "5": "5 · larger", "6": "6", "7": "7 · smaller" },

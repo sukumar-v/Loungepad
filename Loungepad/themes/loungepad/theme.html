@@ -47,6 +47,10 @@
            made of the game's own colours rather than two black bars. -->
       <div class="tv-bed" style="background-image:url({{banner}})"></div>
       <div class="tv-img" style="background-image:url({{banner}})"></div>
+      <!-- The box art, drawn instead of the two layers above while the "Box art" option is on
+           (theme.css hides it otherwise). Only a game with a cover gets one; the rest keep their
+           tile art, fitted into the portrait box over its blurred bed. -->
+      <div class="tv-box" data-if="cover" style="background-image:url({{cover}})"></div>
       <span class="tv-star" data-if="favorite">★</span>
       <span class="tv-off" data-unless="installed">NOT INSTALLED</span>
       <!-- The unlocked share, on the tile you are on only, like the caption. -->
@@ -62,6 +66,7 @@
       <span class="tv-initials">{{initials}}</span>
       <div class="tv-bed" style="background-image:url({{banner}})"></div>
       <div class="tv-img" style="background-image:url({{banner}})"></div>
+      <div class="tv-box" data-if="cover" style="background-image:url({{cover}})"></div>
       <span class="tv-star" data-if="favorite">★</span>
       <span class="tv-ach" data-if="achievements">{{achPercent}}%</span>
     </div>

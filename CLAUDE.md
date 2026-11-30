@@ -20,6 +20,15 @@ Stop the scrolled grid from clipping through the All games header
 - The fade is off at scrollTop 0, so the first row keeps its focus-glow padding
 ```
 
+## Branches and releases
+
+- **Work goes to `develop`; `main` is only what has been released** (the user's rule, Nov 30 2026).
+  Never push to `main` directly. A release is packaged and published from `develop` (tag on
+  develop's commit), and only then is `develop` merged into `main` through a pull request. The
+  user says "master"; the branch is `main`.
+- `.claude/` is not in the repository (untracked Nov 30 2026, the user's ask): `launch.json`, the
+  Stop hook in `settings.local.json` and the worktrees stay on this PC only.
+
 ## Verifying changes
 
 - The `ui-preview` server renders the same HTML but **not** the WPF/WebView2
@@ -1137,7 +1146,7 @@ Stop the scrolled grid from clipping through the All games header
   width: REANIMAL and Forza Horizon 6 survive that (centred logos) and Shotgun Cop Man does not —
   its title runs vertically down the left edge and is gone. Edge-detail heuristics do not separate
   the two cases reliably (measured: 0.79 vs 0.48 and 0.60 of centre std-dev, n=3). The bed is the
-  answer; "Change tile art" in Manage is the escape hatch for a tile somebody dislikes.
+  answer; Change artwork (the game menu or Manage) is the escape hatch for a tile somebody dislikes.
 - **Where the box can take the picture's shape, it does, and there is no bed.** On a 1.75:1 box a
   2.14:1 header leaves 16px of bed above and below, and blurred light art is a pale band with a hard
   line where the sharp picture starts: "white bars on top and bottom" on Shelf's recents (the user's
@@ -1148,6 +1157,123 @@ Stop the scrolled grid from clipping through the All games header
   pitch, `.cont-meta` is `width: 0; min-width: 100%` so a title spans its own tile and never widens
   it, and `applyArt` remembers each URL's natural size (`artSizes`) so a re-render draws the tile at
   its final width at once. Loungepad's dock and grid are fixed columns and keep the bed.
+
+## The artwork picker
+
+- **Change artwork is one window with a tab per picture the theme draws** (`artpicker.js`,
+  `#overlay-art`; the user's asks, Nov 17 2026). Slots: Tile (`BannerFile`), Box art
+  (`CoverFile`), Icon (`SquareFile`) and Background (`HeroFile`, the art behind the library and
+  the game's page before the trailer: "cover" in the user's first ask meant this). The tabs are
+  the slots `artLook` finds drawn in the library plus Background always (`artTabs`): Loungepad
+  Tile + Background, Shelf Tile + Box art + Background, Nova Box art + Icon + Background (Nova
+  draws `{{square}}`, falling back to the cover; its blurred tile under the logo is not counted).
+  It opens on the slot this game's own tile shows. It replaced Manage's four art rows and is in
+  the game menu (Y) too (`changeArtworkItem`). LB/RB switch tabs, X is the filters (source, fit,
+  SteamGridDB style; no fit on Background), A uses the highlight. First tiles: From this PC (the
+  `pickCover` dialog, applied at once), From a link (previewed first, then A), and Use the fetched
+  art while this theme has a pick.
+- **Picks are kept per theme** (`Game.ThemeArt`, "<theme>/<slot>" → a custom_ file, carried by
+  `MergeScanned`; the user's ask: themes draw slots in different boxes). The page's
+  `coverUrl`/`bannerUrl`/`squareUrl`/`heroUrl`/`backdropUrls` read `pickedArt(g, slot)` for the
+  theme in use (`themeArtKey`, "shelf" for none) before the field. Files are
+  `custom_<id><slot suffix>@<theme>.<ext>` (`_tile`, `_square`, `_hero`, none for the cover), so
+  `IsCustom`, `HasFetchedArt` and `KeepBest` need nothing new. Picks never touch the fields, so
+  the metadata pass goes on filling them; a theme with no pick shows the fetched art (or a pick
+  made before 1.12.1, which lived in the field). Picks under other themes are offered as "Picked
+  for <theme>" on the tab and are shared by name, not copied. `ResetArt` under a theme drops its
+  pick and a legacy custom_ field, refetching only when a field was cleared.
+- **Candidates come a source at a time** (`artChoices` → `UiBridge.StartArtChoices` →
+  `MetadataService.ArtChoicesAsync`, `Services/ArtChoices.cs`): "pc" at once, then store, steam,
+  steamgriddb, igdb, then one message with `done`. Steam by app id or the exact-title search (never
+  for a ROM), its CDN assets HEAD-checked (`SteamSlotArt`: capsule, header, small capsule; library
+  cover 2x/1x, store hero capsule; library hero 2x/1x, the 1x dropped when the 2x exists) plus the
+  store page's screenshots for Background. IGDB: cover, first artwork, and screenshots for
+  Background (all already in the deployed `/v1/facts`). SteamGridDB through the user's key
+  (`SteamGridDbClient.ListAsync`, `GridImage.ApiPath`) or the service's
+  **`/v1/gallery?kind=tile|cover|square|hero`**, falling back to the single pick of `/v1/art` or
+  `/v1/square` when the route is missing (404 without `X-Cache`). **Deployed Nov 17 2026** (version
+  68a7876d; the one before, to roll back to, is dcd106b5): the old routes answered byte for byte as
+  before, and SteamGridDB now gives Hollow Knight 25 tiles, 50 box arts, 28 icons and 50
+  backgrounds (its page size is 50). Through `ArtChoicesAsync` with every source: tile 29, box art
+  53, icon 28, background 69, before Google Images; it was tile 5, box art 4, icon 1, background 20
+  before the deploy. `tools/proxy-harness.mjs` covers the route (43 checks). Every URL passes
+  `SafeIconUrl`. Wrangler's sign-in on this PC expires: `npx wrangler login` needs the user in the
+  browser, and a non-interactive shell can only report "Not logged in".
+- **Search Google Images is Playnite's own way of finding lots of art** (Nov 17 2026, the user's
+  ask; read from Playnite's source: `GoogleImageDownloader.cs`, the globe in its Edit dialog,
+  default terms `"{Name}" cover` / `wallpaper` / `icon`). Playnite's add-ons add nothing like it:
+  SteamGridDB Metadata takes the top result with the user's key, Extra Metadata Loader does logos
+  and videos. `WebImageSearch` drives a hidden WebView2 controller with its own profile
+  (`%LOCALAPPDATA%\Loungepad\webview2-imagesearch`; no bridge, google.com only, no windows, no
+  downloads, muted) to `google.com/search?tbm=isch&safe=active`, refuses the consent page, and
+  reads each `["<thumb>",h,w],["<image>",h,w]` out of the page's script data with Playnite's regex
+  (`Parse`, JSON-decoded, deduped, `SafeIconUrl`, at most 100). **Wait for the data, not for
+  NavigationCompleted** (`LoadAsync` polls for 20 `encrypted-tbn` entries, 12 s cap): Google's first
+  document only asks for JavaScript, and a search started mid-load heard the last one's cancelled
+  navigation finish. Live, Nov 17 2026: ~100 results a search in 1.2-1.7 s for all four slots.
+  It runs only on the tile's press (`artWebSearch`; the first press uses `DefaultQuery`, later
+  ones open the text field), and its results replace the last search's (`replace` on the
+  `artChoices` message). Google publishes no API for this: a changed page or a /sorry/ robot check
+  comes back as a sentence, not an empty list. DuckDuckGo (Playnite's other engine, which catches
+  its `i.js` response) is not built: its private API was not probed.
+- **Bing Images is the default web engine, Google the option under X** (Nov 29 2026; the user's
+  report: Google's robot check on the third search). A fresh script-driven browser gets the check
+  within a couple of Google searches and nothing honest gets past it; Google's Custom Search JSON
+  API is closed to new users and ends Jan 1 2027, and Bing's image API was retired in 2025. Bing,
+  in the same hidden browser, answered ten searches in a row with no check. A Google search that
+  meets the check is run on Bing and the page is told (`note`, a toast). Bing's results are
+  `a.iusc` elements whose `m` attribute is JSON (`murl` picture, `turl` thumbnail, `purl` page);
+  the size is the tile's `3840×2160` text, read with **textContent** (the caption is hidden until
+  hover, so innerText had none) and **only the `×` form with no digit after it** (a tile runs a
+  date, `3840 x 2160` and `3840×2160` together, and a looser pattern read 3840 by 21603, which
+  emptied every background search). The next three pages come from the page's own
+  `/images/async?first=N&count=35` fetched inside it (a hidden browser never scrolls, so the
+  page's loader never runs): ~100 results a search.
+- **Every web search is shaped to its tab** (the user's ask: "the search results match the
+  filters"): the engine is asked for the shape (`ShapeFor`: Bing `filterui:aspect-wide/tall/square`,
+  `imagesize-large` for a background; Google `tbs=iar:w/t/s`, `isz:l`) and the answer is checked
+  again (`Keep`: tile 1.3-2.7 and 300 wide, box art 0.45-0.95, icon 0.85-1.18, background 1.5-5 and
+  1000 wide), since an engine's filter is loose -- Bing's square filter answered with portraits.
+  Results with no size are kept and measured on the page. The picker's Fit filter then narrows them
+  to the theme's box like any other source. Live, Nov 29 2026 (`websearch-harness`, the real hidden
+  controller): ten Bing searches in a row, 90-100 results each, every sized one in shape, 1.2-2.2 s.
+- `artApply` writes the pick through `CopyArt`: a `file` must be a plain name in the covers folder
+  (a custom_ one is pointed at, not copied), a `url` is downloaded with a 30 MB cap
+  (`DownloadPickedArtAsync`) and kept only if its BYTES are a picture (`ImageExtension`).
+- **A pick's file name carries 8 hex of the picture's SHA-1** (`custom_<id><suffix>@<theme>.<hash>.<ext>`;
+  Nov 29 2026, the user's report on Silksong: "In use" over the old art). Named by slot and theme
+  alone, a second pick for a slot overwrote the first under the same name, the page got the same
+  URL and the browser kept drawing the picture it had already decoded, until a restart. Older picks
+  of the slot are deleted after a new one, except names another theme's pick or a field still
+  holds (picks are shared by name). Scratch harness `copyart-harness`: 11 checks, on a made-up game
+  id in the real covers folder, cleaned after (`Paths.CoversDir` is static readonly and cannot be
+  pointed elsewhere by reflection).
+- **The previews are the theme's own drawing, read off the library** (`artLook`), never a list of
+  themes. A picture's slot is known by URL (a URL two slots share, like a tile falling back to the
+  cover, is ignored); the largest library element showing one of the slot's URLs, the game's own
+  first, gives the box: size, corners (its own or the clipping parent's), `contain`/`cover`, the bed
+  twin's filter/transform/size, and whether the box widens with the picture (`artWiden` sets
+  `--art-aspect` low and high with transitions held, reads the width, puts it back). A lone blurred
+  layer is a theme's backdrop for something else and is skipped. Boxes drawn by `applyArt` are in
+  `artTargets` (app.js, since applyArt runs at boot) and fitted by applyArt's own rule. Each
+  candidate is built at the box's real size and scaled (`artRender`). **The Background preview is a
+  copy of the live `#backdrop`** (`artBackdropRender`): video and the second layer removed, the
+  picture on the first `.bd`, `--bd-image` and `has-art` set, in a 1920x1080 box scaled down --
+  `#backdrop` is fixed, and inside a transformed box fixed is placed against the box. The copy
+  keeps `id="backdrop"` because the themes style it by id; `getElementById` still finds the
+  original, which is earlier in the document. Only the large preview is drawn that way; the cells
+  are the picture cropped 16:9.
+- Read in the preview: Shelf's cover 174x261 cropped, its recents 172 tall widening 1.745-2.2;
+  Loungepad's tile 270x155 `contain` on a blur(16px) scale(1.08) bed; Nova's icon 200x200 with 26px
+  corners (the focused one; the recents' 58px copies lose to it). To preview Nova, junction
+  `..\loungepad-addons\themes\nova` into `Loungepad\themes\nova`, push a `themes` message with it,
+  and **remove the junction with `cmd /c rmdir` before the turn ends**: the Stop hook's build would
+  embed it as a bundled theme, and `Remove-Item -Recurse` on a junction can empty the target.
+- `.art-grid` must stay positioned: `revealOffset` measures through `offsetParent`, and an
+  unpositioned scroller had the first row scrolled 200px out of sight on open.
+- The preview mock answers `artChoices` for all four slots in each source's real shapes, keeps
+  picks per theme in `mockHandle._art`, and marks picks with `#custom_` (which `isCustomArt`
+  accepts only without a host).
 
 ## The detail page's rating marks
 
@@ -2005,6 +2131,15 @@ Stop the scrolled grid from clipping through the All games header
   row of the page now and scrolls off the top like the others (theme 4.5; 4.4 slid it off and
   faded it), so the rule that used to separate it from the grid (theme 4.3) is gone. Corner
   radius is 10px.
+- **Loungepad's "Box art" option** (`box-art`, off by default; theme 4.7, the user's ask, Nov 23
+  2026) draws every tile, recents and grid, as the 2:3 cover. Both templates carry a `.tv-box`
+  layer (`data-if="cover"`) beside the banner's bed and image, and the CSS shows one or the other;
+  a game with no cover keeps its tile art in the portrait box. It is three more across than "Tiles
+  across" (`data-theme-columns` 5/6/7 → 8/9/10), so the default is 171x256, Shelf's size. Keep each
+  picture its own layer with an inline `background-image`: `artLook` finds a slot by reading that
+  inline style, which is what makes Change artwork offer Box art under this option and Tile
+  without it. A `display: none` layer's picture is not fetched (checked in the preview), so the
+  hidden covers cost nothing while the option is off.
 - `SyncBuiltIn` ignores a shipped theme whose id is a key of `Renamed`. It was written when the
   themes were copied next to the exe and build output is never cleaned (`bin\Release\themes\polish`
   is still there on this PC): the retired theme was reinstalled one line after being retired. The

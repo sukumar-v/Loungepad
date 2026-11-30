@@ -12,6 +12,57 @@ public class SteamGridArt
     public string? Logo { get; init; }      // transparent wordmark
 }
 
+/// <summary>One picture from a SteamGridDB list, as the artwork picker shows it.</summary>
+public class GridImage
+{
+    public string Url { get; init; } = "";
+    public string? Thumb { get; init; }
+    public int? Width { get; init; }
+    public int? Height { get; init; }
+    /// <summary>SteamGridDB's style tag: alternate, blurred, white_logo, material, no_logo.</summary>
+    public string? Style { get; init; }
+    public string? Author { get; init; }
+
+    /// <summary>
+    /// Where SteamGridDB keeps each shape, under /api/v2 for its game id: the landscape grids (all
+    /// 2.14:1), the portrait ones (roughly 2:3), the square ones, and the heroes (the ~3:1
+    /// backgrounds). Static, safe pictures only. The worker's GALLERY table says the same.
+    /// </summary>
+    public static string ApiPath(string kind, int gameId) => kind switch
+    {
+        "cover" => $"/grids/game/{gameId}?dimensions=600x900,342x482,660x930&types=static&nsfw=false&humor=false",
+        "square" => $"/grids/game/{gameId}?dimensions=512x512,1024x1024&types=static&nsfw=false&humor=false",
+        "hero" => $"/heroes/game/{gameId}?types=static&nsfw=false&humor=false",
+        _ => $"/grids/game/{gameId}?dimensions=920x430,460x215&types=static&nsfw=false&humor=false",
+    };
+
+    /// <summary>Read SteamGridDB's `data` array (the same shape the proxy hands back as `items`).</summary>
+    public static List<GridImage> ReadList(JsonElement root, string key = "data")
+    {
+        var list = new List<GridImage>();
+        if (!root.TryGetProperty(key, out var data) || data.ValueKind != JsonValueKind.Array) return list;
+        foreach (var e in data.EnumerateArray())
+        {
+            if (e.ValueKind != JsonValueKind.Object) continue;
+            var url = Str(e, "url");
+            if (url is null) continue;
+            string? author = null;
+            if (e.TryGetProperty("author", out var a))
+                author = a.ValueKind == JsonValueKind.Object ? Str(a, "name") : a.ValueKind == JsonValueKind.String ? a.GetString() : null;
+            list.Add(new GridImage
+            {
+                Url = url, Thumb = Str(e, "thumb"),
+                Width = JsonNum.Int(e, "width"), Height = JsonNum.Int(e, "height"),
+                Style = Str(e, "style"), Author = author,
+            });
+        }
+        return list;
+    }
+
+    private static string? Str(JsonElement e, string key) =>
+        e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+}
+
 /// <summary>
 /// SteamGridDB: a community art database, and the reason a launcher can show a decent tile for a
 /// game that was never on Steam. Art only -- no descriptions, no scores -- which is why it pairs
@@ -72,6 +123,21 @@ public class SteamGridDbClient : IArtProvider
 
         if (portrait is null && tile is null && hero is null && logo is null) return null;
         return new SteamGridArt { Portrait = portrait, Tile = tile, Hero = hero, Logo = logo };
+    }
+
+    /// <summary>
+    /// Every static, safe picture SteamGridDB holds for one shape, for the artwork picker. `kind` is
+    /// "tile", "cover", "square" or "hero". Same lookup as FindArtAsync -- by app id, else the
+    /// strict title match -- so the list can only ever be the right game's.
+    /// </summary>
+    public async Task<List<GridImage>?> ListAsync(string title, string? steamAppId, string kind, CancellationToken ct)
+    {
+        var id = steamAppId is null ? null : await ByAppIdAsync(steamAppId, ct);
+        id ??= await SearchAsync(title, ct);
+        if (id is null) return null;
+        var doc = await GetAsync(Root + GridImage.ApiPath(kind, id.Value), ct);
+        if (doc is null) return new();
+        using (doc) return GridImage.ReadList(doc.RootElement);
     }
 
     /// <summary>SteamGridDB's own game id for a Steam app id, or null if it does not hold one.</summary>

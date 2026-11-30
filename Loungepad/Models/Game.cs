@@ -61,6 +61,11 @@ public class Game
     /// <summary>When a square was last looked for and none found, so a game with none is not asked
     /// about again for a month.</summary>
     public DateTime? SquareCheckedAt { get; set; }
+    /// <summary>Art picked in the artwork window, per theme: "&lt;theme&gt;/&lt;slot&gt;" (theme id,
+    /// "shelf" for none; slot tile, cover, square or hero) to a custom_ file name. Each theme keeps
+    /// the picks made under it, since themes draw the same slot in different boxes; a slot with no
+    /// pick under the theme in use shows the field above (fetched, or a pick from before 1.12.1).</summary>
+    public Dictionary<string, string>? ThemeArt { get; set; }
     public long SizeBytes { get; set; }
     public double PlaytimeMinutes { get; set; }      // tracked by Loungepad sessions
     public int Sessions { get; set; }

@@ -285,6 +285,30 @@
     </div>
   </div>
 
+  <!-- ============ ARTWORK ============
+       A game's tile and cover, a tab each (artpicker.js): bring your own, or pick from what Steam,
+       SteamGridDB, IGDB and the store have, each drawn the way the theme in use draws it. Before
+       the choice, the confirm and the text field, which open over it (its filters, a link). -->
+  <div class="overlay" id="overlay-art" data-focus-scope>
+    <div class="art-card">
+      <div class="art-header">
+        <div class="quick-title mono" id="artTitle">ARTWORK</div>
+        <div class="art-tabs" id="artTabs"></div>
+      </div>
+      <div class="art-body">
+        <div class="art-preview">
+          <div class="art-stage" id="artStage"></div>
+          <div class="art-caption" id="artCaption"></div>
+        </div>
+        <div class="art-side">
+          <div class="art-filters" id="artFilters"></div>
+          <div class="art-grid" id="artGrid"></div>
+        </div>
+      </div>
+      <div class="ov-foot" id="artFoot"></div>
+    </div>
+  </div>
+
   <!-- ============ THE VIEWER ============
        One item of a game's gallery, whole, on black: a picture, or a film with the pad on it.
        Driven by mediaViewInput; the bar carries the name, the count and the buttons. -->
@@ -607,6 +631,7 @@
      Before app.js, which draws the library while it loads; it only defines things itself. -->
 <script src="themeview.js"></script>
 <script src="app.js"></script>
+<script src="artpicker.js"></script>
 <script src="radial.js"></script>
 <!-- How Settings arranges a wheel: Shortcuts and each app's actions are both this editor. -->
 <script src="wheeledit.js"></script>
