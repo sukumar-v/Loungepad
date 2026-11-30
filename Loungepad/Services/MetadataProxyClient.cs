@@ -173,19 +173,37 @@ public class MetadataProxyClient : IFactsProvider, IArtProvider
         }
     }
 
+    /// <summary>
+    /// Every picture the service has for one shape (/v1/gallery, SteamGridDB's grids), for the
+    /// artwork picker. `Answered` false is the same as for the square: unreachable, rate limited, or
+    /// a service from before the route -- and the caller then falls back to /v1/art's single pick.
+    /// </summary>
+    public async Task<(List<GridImage>? Items, bool Answered)> FindGalleryAsync(string title, string? steamAppId,
+        string kind, CancellationToken ct)
+    {
+        var d = await GetAsync("gallery", title, steamAppId, null, ct, $"&kind={kind}");
+        if (d is null) return (null, !Unavailable && _lastNotFoundAnswered);
+        using (d)
+        {
+            var root = d.RootElement;
+            if (steamAppId is null && !TitleMatch.IsConfident(title, Str(root, "name"))) return (null, true);
+            return (GridImage.ReadList(root, "items"), true);
+        }
+    }
+
     // Whether the last 404 was the service's own "no match" (it carries X-Cache) rather than a
     // route it does not have.
     private bool _lastNotFoundAnswered;
 
     private async Task<JsonDocument?> GetAsync(string kind, string title, string? steamAppId,
-        IReadOnlyList<int>? platforms, CancellationToken ct)
+        IReadOnlyList<int>? platforms, CancellationToken ct, string extra = "")
     {
         if (Unavailable) return null;
         try
         {
             // Both are sent when both are known: the id is what the service looks up, and the
             // title is its fallback when that game is not in the upstream database under that id.
-            var url = $"{_endpoint}/v1/{kind}?title={Uri.EscapeDataString(title)}";
+            var url = $"{_endpoint}/v1/{kind}?title={Uri.EscapeDataString(title)}{extra}";
             if (steamAppId is not null) url += $"&appid={Uri.EscapeDataString(steamAppId)}";
             // A worker that predates the parameter ignores it and answers by title alone, which
             // is what every non-Steam game got before ROMs existed -- a downgrade, not a failure.

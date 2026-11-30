@@ -414,14 +414,47 @@ public class UiBridge
             case "pickCover":
             {
                 var id = msg["id"]?.GetValue<string>();
-                if (id is not null) PickArt(id, msg["slot"]?.GetValue<string>() ?? "cover");
+                if (id is not null) PickArt(id, msg["slot"]?.GetValue<string>() ?? "cover", msg["theme"]?.GetValue<string>());
+                break;
+            }
+
+            // The artwork picker (artpicker.js): every candidate for one slot, a source at a time,
+            // and the pick written as the slot's custom_ file.
+            case "artChoices":
+            {
+                var id = msg["id"]?.GetValue<string>();
+                var slot = msg["slot"]?.GetValue<string>();
+                if (id is not null && slot is not null) StartArtChoices(id, slot, msg["theme"]?.GetValue<string>());
+                break;
+            }
+
+            case "artChoicesStop":
+                _artChoicesCts?.Cancel();
+                break;
+
+            // The picker's "Search Google Images" tile: run only when pressed (WebImageSearch).
+            case "artWebSearch":
+            {
+                var id = msg["id"]?.GetValue<string>();
+                var slot = msg["slot"]?.GetValue<string>();
+                if (id is not null && slot is not null)
+                    _ = ArtWebSearchAsync(id, slot, msg["query"]?.GetValue<string>(), msg["engine"]?.GetValue<string>());
+                break;
+            }
+
+            case "artApply":
+            {
+                var id = msg["id"]?.GetValue<string>();
+                var slot = msg["slot"]?.GetValue<string>();
+                if (id is not null && slot is not null)
+                    _ = ApplyArtAsync(id, slot, msg["theme"]?.GetValue<string>(), msg["url"]?.GetValue<string>(), msg["file"]?.GetValue<string>());
                 break;
             }
 
             case "resetArt":
             {
                 var id = msg["id"]?.GetValue<string>();
-                if (id is not null) ResetArt(id, msg["slot"]?.GetValue<string>() ?? "cover");
+                if (id is not null) ResetArt(id, msg["slot"]?.GetValue<string>() ?? "cover", msg["theme"]?.GetValue<string>());
                 break;
             }
 
@@ -2885,7 +2918,7 @@ public class UiBridge
             Filter = "Images (*.jpg;*.jpeg;*.png;*.webp)|*.jpg;*.jpeg;*.png;*.webp"
         };
         if (ShowDialog(art))
-            game.CoverFile = CopyArt(art.FileName, game.Id, "");
+            game.CoverFile = CopyArt(art.FileName, game, "cover", null);
 
         _library.AddManual(game);
         PushState();
@@ -2922,24 +2955,64 @@ public class UiBridge
     }
 
     /// <summary>
-    /// The two pictures worth letting somebody replace by hand, and why they are separate.
+    /// The pictures worth letting somebody replace by hand, and why they are separate.
     ///
-    /// They are not the same shape and they are not in the same places. The cover is portrait box
-    /// art, 2:3; the tile is the 1.75:1 landscape sheet the library grid and the recents dock are
-    /// made of. One dialog that set both would put whichever file was chosen into a slot it was
-    /// the wrong shape for, which is the exact mistake that made tiles look like they carried
-    /// another game's art in the first place.
+    /// They are not the same shape and they are not in the same places: the cover is portrait box
+    /// art, the tile the 1.75:1 landscape sheet, the square a theme's icon, the hero the background
+    /// behind the library and a game's page. One pick that set several would put the file into a
+    /// slot it is the wrong shape for, which is the mistake that made tiles look like they carried
+    /// another game's art in the first place. The cover keeps its bare name: it was the only slot
+    /// once, and that name is on disk in everyone's install.
     /// </summary>
     private static readonly Dictionary<string, (string Label, string Suffix)> ArtSlots = new()
     {
-        ["cover"] = ("cover art", ""),
+        ["cover"] = ("box art", ""),
         ["tile"] = ("tile art", "_tile"),
+        ["square"] = ("icon art", "_square"),
+        ["hero"] = ("background art", "_hero"),
     };
 
-    private void PickArt(string id, string slot)
+    /// <summary>The key a theme's picks are kept under: its id, "shelf" for none, plain characters
+    /// only (it goes into a file name). Null when the page sent no theme at all.</summary>
+    private static string? ThemeArtKey(string? theme)
+    {
+        if (theme is null) return null;
+        var t = Regex.Replace(theme.ToLowerInvariant(), "[^a-z0-9_-]", "");
+        if (t.Length > 40) t = t[..40];
+        return t.Length == 0 ? "shelf" : t;
+    }
+
+    /// <summary>
+    /// Points a game at a picked file. Under a theme the pick is that theme's alone
+    /// (`Game.ThemeArt`): themes draw the same slot in different boxes, so the right picture for one
+    /// can be the wrong one for the next, and switching back has to find the pick made there. With
+    /// no theme it is the slot's own field, which is what every theme falls back to.
+    /// </summary>
+    private static void SetPickedArt(Game game, string slot, string? themeKey, string name)
+    {
+        if (themeKey is not null)
+        {
+            game.ThemeArt ??= new();
+            game.ThemeArt[$"{themeKey}/{slot}"] = name;
+            return;
+        }
+        switch (slot)
+        {
+            case "tile": game.BannerFile = name; break;
+            case "square": game.SquareFile = name; break;
+            case "hero": game.HeroFile = name; break;
+            default: game.CoverFile = name; break;
+        }
+    }
+
+    private static string ArtSuffix(string slot, string? themeKey) =>
+        ArtSlots[slot].Suffix + (themeKey is null ? "" : "@" + themeKey);
+
+    private void PickArt(string id, string slot, string? theme)
     {
         var game = _library.Find(id);
         if (game is null || !ArtSlots.TryGetValue(slot, out var def)) return;
+        var key = ThemeArtKey(theme);
 
         var art = new Microsoft.Win32.OpenFileDialog
         {
@@ -2948,39 +3021,192 @@ public class UiBridge
         };
         if (!ShowDialog(art)) return;
 
-        var name = CopyArt(art.FileName, game.Id, def.Suffix);
+        var name = CopyArt(art.FileName, game, slot, key);
         if (name is null) { Push(new { type = "toast", message = "That image could not be copied" }); return; }
 
-        if (slot == "tile") game.BannerFile = name; else game.CoverFile = name;
+        SetPickedArt(game, slot, key, name);
         _library.Save();
         PushState();
+        Push(new { type = "artApplied", id = game.Id, slot, file = name });
     }
 
+    private CancellationTokenSource? _artChoicesCts;
+    private WebImageSearch? _webSearch;
+
     /// <summary>
-    /// Back to whatever the last fetch found. Clearing the field rather than deleting the file:
-    /// the covers folder is a cache and an orphan in it costs nothing, where a delete on a path
-    /// built from a game id is the kind of thing that only has to be wrong once. The next enrich
-    /// refills the slot -- the stamp is cleared so it does not wait a fortnight to do it.
+    /// A web image search for one slot, on the user's press (Bing unless "google" is asked for):
+    /// `artWebSearch` says it has started and how it ended (the query, the engine that answered, an
+    /// error sentence, a note when Google's robot check sent it to Bing), and the results arrive as
+    /// one `artChoices` message from source "web" that replaces the last search's. Without a query the
+    /// slot's default words are used; the slot's shape is always asked for (WebImageSearch.ShapeFor).
     /// </summary>
-    private void ResetArt(string id, string slot)
+    private async Task ArtWebSearchAsync(string id, string slot, string? query, string? engine)
     {
         var game = _library.Find(id);
         if (game is null || !ArtSlots.ContainsKey(slot)) return;
+        query = string.IsNullOrWhiteSpace(query) ? WebImageSearch.DefaultQuery(game.Title, slot) : query.Trim();
+        engine = engine == "google" ? "google" : "bing";
+        Push(new { type = "artWebSearch", id = game.Id, slot, query, engine, searching = true, error = (string?)null, note = (string?)null });
+        _webSearch ??= new WebImageSearch(_window.WindowHandle);
+        var result = await _webSearch.SearchAsync(query, engine, slot, CancellationToken.None);
+        Push(new
+        {
+            type = "artChoices", id = game.Id, slot, source = "web", done = false, replace = true,
+            items = result.Images.Select(i => new
+            {
+                source = "web", url = i.Url, thumb = i.Thumb, label = i.Site, engine = result.Engine,
+                width = i.Width > 0 ? i.Width : (int?)null, height = i.Height > 0 ? i.Height : (int?)null,
+            }),
+        });
+        Push(new { type = "artWebSearch", id = game.Id, slot, query, engine = result.Engine, searching = false, error = result.Error, note = result.Note });
+    }
 
-        if (slot == "tile") game.BannerFile = null; else game.CoverFile = null;
-        game.MetadataFetched = null;
+    /// <summary>
+    /// The picker's candidates for one game's slot. What is on this PC goes at once; the remote
+    /// sources follow one `artChoices` message each, as they answer. Opening the picker on
+    /// another game or another tab cancels the last ask, so a slow source cannot answer for a
+    /// tab that has moved on (the page checks the id and slot as well).
+    /// </summary>
+    private void StartArtChoices(string id, string slot, string? theme)
+    {
+        var game = _library.Find(id);
+        if (game is null || !ArtSlots.ContainsKey(slot)) return;
+        _artChoicesCts?.Cancel();
+        var cts = _artChoicesCts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+
+        object Msg(string source, List<ArtChoice> items, bool done) => new
+        {
+            type = "artChoices", id = game.Id, slot, source, done,
+            items = items.Select(i => new
+            {
+                source = i.Source, url = i.Url, file = i.File, thumb = i.Thumb, width = i.Width,
+                height = i.Height, label = i.Label, style = i.Style, author = i.Author, current = i.Current,
+                theme = i.Theme,
+            }),
+        };
+
+        Push(Msg("pc", MetadataService.LocalArtChoices(game, slot, ThemeArtKey(theme)), false));
+        var settings = _settings.Settings;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _metadata.ArtChoicesAsync(game, slot, settings,
+                    (source, items) => _window.Dispatcher.BeginInvoke(() => { if (!cts.IsCancellationRequested) Push(Msg(source, items, false)); }),
+                    cts.Token);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { Log.Info($"Artwork: choices for {game.Title} failed: {ex.Message}"); }
+            // "done" goes even after a cancel by timeout, so the page stops saying it is looking;
+            // a cancel by a newer ask is dropped by the page's id/slot check.
+            _ = _window.Dispatcher.BeginInvoke(() => Push(Msg("done", new(), true)));
+        });
+    }
+
+    /// <summary>
+    /// The picker's choice, written as a custom_ file so nothing fetched can replace it, and kept
+    /// as the pick of the theme in use. A `file` is one already in the covers folder (a plain name,
+    /// checked); a `url` is downloaded, checked to be a picture by its bytes, and copied the same way.
+    /// </summary>
+    private async Task ApplyArtAsync(string id, string slot, string? theme, string? url, string? file)
+    {
+        var game = _library.Find(id);
+        if (game is null || !ArtSlots.ContainsKey(slot)) return;
+        var key = ThemeArtKey(theme);
+
+        string? source = null, temp = null;
+        if (file is not null)
+        {
+            if (file != Path.GetFileName(file) || file.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return;
+            source = Path.Combine(Paths.CoversDir, file);
+            if (!File.Exists(source)) { PushToast("That picture is no longer on this PC"); return; }
+            // Already a pick of this slot under this theme: point at it as it is. Copying a file
+            // onto itself would throw, and a pick another theme made can simply be shared.
+            if (file.StartsWith("custom_", StringComparison.Ordinal))
+            {
+                SetPickedArt(game, slot, key, file);
+                _library.Save();
+                PushState();
+                Push(new { type = "artApplied", id = game.Id, slot, file });
+                return;
+            }
+        }
+        else if (url is not null)
+        {
+            Push(new { type = "artBusy", id = game.Id, slot, busy = true });
+            var (path, error) = await MetadataService.DownloadPickedArtAsync(url, CancellationToken.None);
+            Push(new { type = "artBusy", id = game.Id, slot, busy = false });
+            if (path is null) { PushToast(error ?? "The picture could not be downloaded"); return; }
+            source = temp = path;
+        }
+        else return;
+
+        try
+        {
+            var name = CopyArt(source, game, slot, key);
+            if (name is null) { PushToast("That picture could not be saved"); return; }
+            SetPickedArt(game, slot, key, name);
+            _library.Save();
+            PushState();
+            Push(new { type = "artApplied", id = game.Id, slot, file = name });
+        }
+        finally
+        {
+            if (temp is not null) try { File.Delete(temp); } catch { /* a temp file */ }
+        }
+    }
+
+    /// <summary>
+    /// Back to whatever the last fetch found, under the theme in use: its own pick goes, and a
+    /// pick from before picks were kept per theme (a custom_ name in the slot's field) goes too, or
+    /// it would still be what this theme shows. Other themes keep theirs. Clearing names rather than
+    /// deleting files: the covers folder is a cache and an orphan in it costs nothing. When a field
+    /// had to be cleared the next enrich refills it -- the stamp is cleared so it does not wait a
+    /// fortnight to do it.
+    /// </summary>
+    private void ResetArt(string id, string slot, string? theme)
+    {
+        var game = _library.Find(id);
+        if (game is null || !ArtSlots.ContainsKey(slot)) return;
+        var key = ThemeArtKey(theme);
+
+        if (key is not null && game.ThemeArt is { } picks)
+        {
+            picks.Remove($"{key}/{slot}");
+            if (picks.Count == 0) game.ThemeArt = null;
+        }
+        var refetch = false;
+        static bool Custom(string? f) => f is not null && f.StartsWith("custom_", StringComparison.Ordinal);
+        switch (slot)
+        {
+            case "tile": if (Custom(game.BannerFile) || key is null) { game.BannerFile = null; refetch = true; } break;
+            case "hero": if (Custom(game.HeroFile) || key is null) { game.HeroFile = null; refetch = true; } break;
+            case "square":
+                if (Custom(game.SquareFile) || key is null) { game.SquareFile = null; game.SquareCheckedAt = null; refetch = true; }
+                break;
+            default: if (Custom(game.CoverFile) || key is null) { game.CoverFile = null; refetch = true; } break;
+        }
+        if (refetch && slot != "square") game.MetadataFetched = null;
         _library.Save();
         PushState();
-        Push(new { type = "toast", message = "Artwork will be fetched again on the next scan" });
+        PushToast(refetch ? "Artwork will be fetched again on the next scan" : "Back to the fetched artwork");
     }
 
     /// <summary>
     /// Art the user chose by hand. The "custom_" prefix is what keeps it: it is the one name
     /// neither the scanner nor MetadataService ever writes, so a rescan cannot overwrite the file
-    /// and an enrich cannot point the game away from it. The suffix keeps one slot's choice from
-    /// landing on top of another's.
+    /// and an enrich cannot point the game away from it. The suffix -- the slot, and the theme a
+    /// pick was made under -- keeps one choice from landing on top of another's.
     /// </summary>
-    private static string? CopyArt(string source, string gameId, string suffix)
+    /// <remarks>
+    /// **The name carries a hash of the picture** (`custom_&lt;id&gt;&lt;suffix&gt;.&lt;8 hex&gt;.&lt;ext&gt;`). It used
+    /// to be the slot and theme alone, so a second pick for the same slot landed on the same name,
+    /// the page was handed the same URL, and the browser went on drawing the picture it already
+    /// had decoded: the picker said "In use" over the old art until a restart (Silksong, Nov 2026).
+    /// Earlier picks of the slot are deleted once the new one is in place, unless another theme's
+    /// pick or a field of the game still names them -- a pick is shared between themes by name.
+    /// </remarks>
+    private static string? CopyArt(string source, Game game, string slot, string? themeKey)
     {
         try
         {
@@ -2988,16 +3214,27 @@ public class UiBridge
             // ours -- the scanner writes "steam:1091500" and "manual:<guid>" -- but this one
             // arrives from the page and ends up in a file path, and "ours" is an argument about
             // where it came from rather than a property of the string in hand.
-            var safe = Regex.Replace(gameId, "[^A-Za-z0-9_-]", "_");
+            var safe = Regex.Replace(game.Id, "[^A-Za-z0-9_-]", "_");
+            var stem = $"custom_{safe}{ArtSuffix(slot, themeKey)}";
             var ext = Path.GetExtension(source).ToLowerInvariant();
-            var dest = Path.Combine(Paths.CoversDir, $"custom_{safe}{suffix}{ext}");
+            string hash;
+            using (var s = File.OpenRead(source))
+                hash = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(s))[..8].ToLowerInvariant();
+            var dest = Path.Combine(Paths.CoversDir, $"{stem}.{hash}{ext}");
             File.Copy(source, dest, overwrite: true);
 
-            // A second pick with a different extension would otherwise leave the old file behind
-            // and, since the name is what the UI loads, leave it showing until a restart.
-            foreach (var stale in Directory.GetFiles(Paths.CoversDir, $"custom_{safe}{suffix}.*"))
-                if (!string.Equals(stale, dest, StringComparison.OrdinalIgnoreCase))
+            var inUse = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (game.ThemeArt is { } picks)
+                foreach (var (k, v) in picks)
+                    if (k != $"{themeKey}/{slot}") inUse.Add(v);
+            foreach (var (s, f) in new[] { ("tile", game.BannerFile), ("cover", game.CoverFile), ("square", game.SquareFile), ("hero", game.HeroFile) })
+                if (f is not null && (themeKey is not null || s != slot)) inUse.Add(f);
+            foreach (var stale in Directory.GetFiles(Paths.CoversDir, $"{stem}.*"))
+            {
+                var name = Path.GetFileName(stale);
+                if (!string.Equals(stale, dest, StringComparison.OrdinalIgnoreCase) && !inUse.Contains(name))
                     try { File.Delete(stale); } catch { /* a cache file; not worth failing over */ }
+            }
 
             return Path.GetFileName(dest);
         }

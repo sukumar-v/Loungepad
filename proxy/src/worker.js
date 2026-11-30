@@ -11,6 +11,8 @@
  *   /v1/facts?title=<title>   description, developer, genres, release date, critic score
  *   /v1/art?title=<title>     portrait / tile / hero / logo image URLs
  *   /v1/square?title=<title>  a square picture, for a theme that draws games as icons
+ *   /v1/gallery?title=<title>&kind=tile|cover|square|hero  every picture of that shape, for the
+ *                             artwork picker
  *
  * Both take an optional appid (a Steam app id) and facts takes an optional platform list; both
  * may answer 404, which means "no confident answer", not "something broke". The launcher treats a
@@ -35,7 +37,8 @@
  */
 
 const CACHE_TTL = 60 * 60 * 24 * 30;   // 30 days. Game facts do not change; art rarely does.
-const MISS_TTL = 60 * 60 * 24 * 3;     // Remember "no match" too, but re-check sooner: a game may
+const GALLERY_TTL = 60 * 60 * 24 * 7; // The artwork picker's lists: community art keeps arriving.
+const MISS_TTL = 60 * 60 * 24 * 3;    // Remember "no match" too, but re-check sooner: a game may
                                        // be added to a database after we first ask for it.
 const SCHEMA = "v7";                   // bump when a fetcher changes shape or its picking (v7: the gallery)
                                        // rules; it is part of every cache key, so stale answers retire
@@ -81,6 +84,14 @@ export default {
       if (url.pathname === "/v1/art") return await serve(env, ctx, "art", title, appid, gridArt, request, "");
       // A kind of its own, so adding it retired nothing already cached under "art".
       if (url.pathname === "/v1/square") return await serve(env, ctx, "square", title, appid, squareArt, request, "");
+      // The artwork picker's list. One kind per shape, so a tile and a cover are cached apart, and
+      // a week rather than a month: people keep adding art, and the list is what they browse.
+      if (url.pathname === "/v1/gallery") {
+        const kind = url.searchParams.get("kind");
+        if (!Object.hasOwn(GALLERY, kind || "")) return json({ error: "kind must be tile, cover, square or hero" }, 400);
+        return await serve(env, ctx, `gallery-${kind}`, title, appid,
+          (e, t, a) => galleryArt(e, t, a, kind), request, "", GALLERY_TTL);
+      }
       return json({ error: "not found" }, 404);
     } catch (err) {
       // Never leak an upstream error body: it can carry our own credentials back to the caller.
@@ -107,7 +118,7 @@ export default {
  * entry even if their launchers spell the title differently, and the entry cannot be poisoned by
  * a near-miss title.
  */
-async function serve(env, ctx, kind, title, appid, fetcher, request, platform) {
+async function serve(env, ctx, kind, title, appid, fetcher, request, platform, ttl = CACHE_TTL) {
   // A platform-confined search is a different question with a possibly different answer, so it
   // gets a key of its own; the unconfined key is untouched and needs no schema bump.
   const key = appid
@@ -129,7 +140,7 @@ async function serve(env, ctx, kind, title, appid, fetcher, request, platform) {
   const data = await fetcher(env, title, appid, platform);
 
   // Written after the response is on its way, so a cache write never delays the caller.
-  ctx.waitUntil(cachePut(env, key, data ? { data } : { miss: true }, data ? CACHE_TTL : MISS_TTL));
+  ctx.waitUntil(cachePut(env, key, data ? { data } : { miss: true }, data ? ttl : MISS_TTL));
 
   return data
     ? json(data, 200, { "X-Cache": "MISS" })
@@ -463,6 +474,38 @@ async function squareArt(env, title, appid) {
   if (!game) return null;
   const square = await firstUrl(env, `/grids/game/${game.id}?dimensions=512x512,1024x1024&types=static&nsfw=false&humor=false`);
   return square ? { name: game.name, square } : null;
+}
+
+/* Every static, safe picture of one shape, for the artwork picker: the landscape grids (all
+   2.14:1), the portrait ones (2:3 and its near relatives), the square ones, or the heroes (the ~3:1
+   backgrounds). Only what the launcher shows is passed on: the picture, its thumbnail, its size,
+   SteamGridDB's style tag and the uploader's name. GridImage.ApiPath in the launcher is the same
+   table, for a user's own key. */
+const GALLERY = {
+  tile: (id) => `/grids/game/${id}?dimensions=920x430,460x215`,
+  cover: (id) => `/grids/game/${id}?dimensions=600x900,342x482,660x930`,
+  square: (id) => `/grids/game/${id}?dimensions=512x512,1024x1024`,
+  hero: (id) => `/heroes/game/${id}?`,
+};
+
+async function galleryArt(env, title, appid, kind) {
+  const game = await sgdbGame(env, title, appid);
+  if (!game) return null;
+  const path = GALLERY[kind](game.id);
+  const body = await sgdb(env, `${path}${path.endsWith("?") ? "" : "&"}types=static&nsfw=false&humor=false`);
+  const items = (body && Array.isArray(body.data) ? body.data : [])
+    .filter(x => x && typeof x.url === "string")
+    .slice(0, 60)
+    .map(x => ({
+      url: x.url,
+      thumb: typeof x.thumb === "string" ? x.thumb : null,
+      width: Number.isInteger(x.width) ? x.width : null,
+      height: Number.isInteger(x.height) ? x.height : null,
+      style: typeof x.style === "string" ? x.style : null,
+      author: x.author && typeof x.author.name === "string" ? x.author.name : null,
+    }));
+  // An empty list is an answer ("SteamGridDB has none of this shape"), cached like any other.
+  return { name: game.name, items };
 }
 
 async function firstUrl(env, path) {

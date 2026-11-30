@@ -441,6 +441,8 @@ public class LibraryStore
                     // Nor a square, which only a theme's request ever fetches.
                     s.SquareFile = old.SquareFile;
                     s.SquareCheckedAt = old.SquareCheckedAt;
+                    // Art picked in the artwork window, per theme: only ever written by a pick.
+                    s.ThemeArt = old.ThemeArt;
 
                     // Fetched metadata is not discoverable from disk at all. EVERY fetched field
                     // has to be listed here -- the same trap as CopySettings, and it fails the

@@ -2588,3 +2588,94 @@ body[data-onb-step="look"] .onb-foot .legend { align-self: stretch; gap: 28px; }
 .onb-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 30px; padding: 4px 4px 0; }
 .onb-key { display: flex; align-items: center; gap: 14px; font-size: 20px; color: color-mix(in srgb, var(--ink) 80%, transparent); }
 .onb-key .btn-icon { height: 34px; }
+
+/* ---- the artwork picker (artpicker.js) ----
+   A wide card: the highlighted picture large on the left, drawn the theme's way, with what it is
+   and what the theme will do to it under it; the tabs, the filters and every candidate on the
+   right. Durations go through the --t-* tokens like everything else. */
+.overlay.active > .art-card { animation: cardIn var(--t-menu) var(--ease) backwards; }
+.art-card {
+  width: 1640px; height: 960px; background: var(--card);
+  border: 1px solid color-mix(in srgb, var(--edge) 9%, transparent); border-radius: 26px;
+  padding: 32px 40px 22px; display: flex; flex-direction: column; gap: 22px;
+  box-shadow: 0 40px 120px -20px rgba(0, 0, 0, 0.7);
+}
+.art-header { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+.art-header .quick-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.art-tabs { display: flex; align-items: center; gap: 10px; flex: none; }
+.art-tabs .btn-icon { height: 34px; }
+.art-tab {
+  padding: 10px 26px; border-radius: 22px; cursor: pointer;
+  font-size: 21px; font-weight: 600; color: color-mix(in srgb, var(--ink) 55%, transparent);
+  transition: background var(--t-focus) linear, color var(--t-focus) linear;
+}
+.art-tab.on { background: var(--accent); color: var(--on-accent); }
+.art-body { flex: 1 1 auto; min-height: 0; display: flex; gap: 36px; }
+.art-preview { flex: 0 0 600px; display: flex; flex-direction: column; gap: 20px; min-height: 0; }
+.art-stage {
+  flex: 0 0 470px; display: flex; align-items: center; justify-content: center;
+  border-radius: 18px; background: color-mix(in srgb, var(--bg-deep) 70%, transparent);
+  overflow: hidden;
+}
+.art-caption { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.art-cap-head { font-size: 22px; font-weight: 600; color: var(--ink); }
+.art-cap-line { font-size: 17px; line-height: 1.45; color: color-mix(in srgb, var(--ink) 55%, transparent); }
+.art-cap-line.mono { font-family: "IBM Plex Mono", monospace; font-size: 15px; letter-spacing: 0.04em; }
+.art-cap-fit { font-size: 18px; font-weight: 500; padding-left: 26px; position: relative; color: color-mix(in srgb, var(--ink) 80%, transparent); }
+.art-cap-fit::before { content: ""; position: absolute; left: 0; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; background: var(--fit, #8a8f99); }
+.art-cap-fit.exact { --fit: #3ccf7e; }
+.art-cap-fit.bed { --fit: #6ab7ff; }
+.art-cap-fit.crop, .art-cap-fit.stretch { --fit: #ffbd3f; }
+
+.art-side { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.art-filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.art-filters .btn-icon { height: 30px; margin-right: 4px; }
+.art-chip {
+  padding: 7px 16px; border-radius: 18px; cursor: pointer; font-size: 16px; font-weight: 500;
+  color: color-mix(in srgb, var(--ink) 62%, transparent);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.art-chip.on { color: var(--ink); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.art-grid {
+  /* Positioned: revealFocus measures a tile's place from its offsetParent, which has to be this. */
+  position: relative;
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none;
+  display: grid; grid-template-columns: repeat(auto-fill, var(--ap-cell-w, 300px));
+  align-content: start; gap: 22px 22px; padding: 12px; margin: -12px;
+}
+.art-grid::-webkit-scrollbar { display: none; }
+.art-head-row {
+  grid-column: 1 / -1; font-size: 14px; letter-spacing: 0.16em; margin-top: 8px;
+  color: color-mix(in srgb, var(--ink) 42%, transparent);
+}
+.art-cell { display: flex; flex-direction: column; gap: 8px; cursor: pointer; border-radius: 14px; }
+.art-pic {
+  position: relative; display: flex; align-items: center; justify-content: center;
+  border-radius: 12px; transition: transform var(--t-focus) var(--ease), box-shadow var(--t-focus) linear;
+}
+.art-pic.failed span { font-size: 15px; color: color-mix(in srgb, var(--ink) 38%, transparent); }
+.art-cell.focused .art-pic, .art-cell.focused .art-act-box { transform: scale(1.04); }
+.art-cell.focused .ap-frame, .art-cell.focused .art-act-box {
+  box-shadow: 0 0 0 3px var(--accent), 0 0 30px 4px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.art-cap { display: flex; gap: 10px; align-items: baseline; min-height: 22px; font-size: 15px; color: color-mix(in srgb, var(--ink) 48%, transparent); white-space: nowrap; overflow: hidden; }
+.art-cap > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.art-inuse { color: var(--accent); font-weight: 600; flex: none; }
+.art-act-box {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  border-radius: 12px; padding: 0 16px; text-align: center;
+  border: 2px dashed color-mix(in srgb, var(--ink) 20%, transparent);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  transition: transform var(--t-focus) var(--ease), box-shadow var(--t-focus) linear;
+}
+.art-act-box .ov-icon { width: 34px; height: 34px; color: var(--accent); }
+.art-act-name { font-size: 19px; font-weight: 600; color: var(--ink); }
+.art-act-sub { font-size: 14px; line-height: 1.3; color: color-mix(in srgb, var(--ink) 50%, transparent); }
+.art-status { grid-column: 1 / -1; font-size: 17px; color: color-mix(in srgb, var(--ink) 45%, transparent); padding: 12px 0; }
+
+/* A candidate drawn the theme's way: the box at the size the theme draws it, scaled into the cell
+   (ap-frame is the scaled footprint, ap-box the real-size box inside it). */
+.ap-frame { position: relative; flex: none; border-radius: 12px; }
+.ap-box { position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; isolation: isolate; }
+.ap-layer, .ap-cover { position: absolute; inset: 0; background-repeat: no-repeat; background-position: center; }
