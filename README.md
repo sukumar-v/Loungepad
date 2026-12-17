@@ -29,33 +29,15 @@
 
 ![Loungepad's library](assets/screens/library.jpg)
 
-Loungepad is a full-screen launcher for a PC connected to a TV, by cable or streamed from another
-room. It puts every game you own in one library and makes the controller a complete input device,
-so you never walk to the desk for the mouse. And it's still a PC: emulators, mods and every Windows
-app are a button away.
+Loungepad lets you use a gamepad for everything on Windows. The stick is the mouse, an on-screen
+keyboard types into any app, and each app's keyboard shortcuts become controller buttons or a pick
+on a wheel, so you never walk to the desk for the mouse. With the optional input service that
+includes admin prompts and the sign-in screen.
+
+It also has a full-screen game launcher for a PC connected to a TV, by cable or streamed from
+another room: every game you own in one library, with emulators and mods.
 
 https://github.com/user-attachments/assets/0aa19943-f788-4f97-ac93-ffba33159b6f
-
-## Every game you own, in one library
-
-- **Steam, Epic, GOG, the Xbox app, PC Game Pass, Battle.net, Ubisoft Connect, the EA app and the
-  Rockstar Games Launcher**, plus your emulators and ROMs, side by side.
-  Installed games are found on their own, and the games you own but haven't installed can come in
-  too, one press from installing.
-- **Art, descriptions, ratings and trailers** are fetched for every game, with no setup.
-- **Achievements and play stats.** Every session is recorded, with CPU and GPU readings.
-- **Favorites, collections, filters and search**, and one button to hide anything that isn't a game.
-
-<table>
-  <tr>
-    <td><img src="assets/screens/library-grid.jpg" alt="The library grid"></td>
-    <td><img src="assets/screens/game-page.jpg" alt="A game's page"></td>
-  </tr>
-  <tr>
-    <td><img src="assets/screens/achievements.jpg" alt="A game's achievements"></td>
-    <td><img src="assets/screens/stats.jpg" alt="A game's play sessions"></td>
-  </tr>
-</table>
 
 ## No keyboard. No mouse.
 
@@ -93,6 +75,27 @@ Most couch launchers stop once a game starts. Loungepad covers everything after 
 </table>
 
 Works with Xbox, PlayStation, Switch and other controllers. A keyboard and mouse work too.
+
+## Every game you own, in one library
+
+- **Steam, Epic, GOG, the Xbox app, PC Game Pass, Battle.net, Ubisoft Connect, the EA app and the
+  Rockstar Games Launcher**, plus your emulators and ROMs, side by side.
+  Installed games are found on their own, and the games you own but haven't installed can come in
+  too, one press from installing.
+- **Art, descriptions, ratings and trailers** are fetched for every game, with no setup.
+- **Achievements and play stats.** Every session is recorded, with CPU and GPU readings.
+- **Favorites, collections, filters and search**, and one button to hide anything that isn't a game.
+
+<table>
+  <tr>
+    <td><img src="assets/screens/library-grid.jpg" alt="The library grid"></td>
+    <td><img src="assets/screens/game-page.jpg" alt="A game's page"></td>
+  </tr>
+  <tr>
+    <td><img src="assets/screens/achievements.jpg" alt="A game's achievements"></td>
+    <td><img src="assets/screens/stats.jpg" alt="A game's play sessions"></td>
+  </tr>
+</table>
 
 ## What a console can't do
 
