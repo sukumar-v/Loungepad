@@ -21,7 +21,8 @@ public sealed record DetectionSummary(List<EmulatorDef> Emulators, List<RomFolde
 /// with the core to use, and the only source that works when several systems' ROMs share a
 /// folder. Then the game-list folders PCSX2 and DuckStation keep in their ini files. Then folders
 /// named after a system -- an EmuDeck-style Emulation\roms\snes, a D:\ROMs\PS1, RetroArch's own
-/// downloads\GBA -- as long as they actually hold a file of that system's kind.
+/// downloads\GBA -- as long as they actually hold a file of that system's kind (a zip counts only
+/// with one inside it).
 ///
 /// Anything removed by hand goes on an ignore list and is not found again.
 /// </summary>
@@ -36,6 +37,11 @@ public static class EmulatorDetection
             {
                 library.AddEmulator(e);
                 summary.Emulators.Add(e);
+            }
+            foreach (var f in StaleDetectedFolders(library.RomFolders))
+            {
+                library.DropRomFolder(f.Id);
+                Log.Info($"ROM detection: dropped {f.Path}, which holds no {EmulatedPlatforms.Find(f.PlatformId)?.Name ?? f.PlatformId} games");
             }
             foreach (var f in FindRomFolders(library.Emulators, library.RomFolders, library.IgnoredRomFolderPaths))
             {
@@ -303,7 +309,7 @@ public static class EmulatorDetection
             // Under a folder already in the library for the same system, so already scanned.
             if (existing.Concat(found).Any(f => !f.Playlist && f.PlatformId == platform.Id
                     && full.StartsWith(f.Path.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))) continue;
-            if (!HasRoms(full, platform)) continue;
+            if (Evidence(full, platform) != RomEvidence.Roms) continue;
 
             var emu = PickEmulator(platform, emulators, preferred);
             taken.Add(full);
@@ -316,6 +322,24 @@ public static class EmulatorDetection
             Log.Info($"ROM detection: {full} as {platform.Name}" + (emu is null ? ", no emulator for it" : $" via {emu.Name}"));
         }
         return found;
+    }
+
+    /// <summary>
+    /// Folders detection added under looser rules that hold nothing of their system at all:
+    /// "Sounds" was taken for a DS folder (the "nds" in it) and its sound-pack zips for ROMs.
+    /// Only folders that are there and give a definite <see cref="RomEvidence.None"/>; a folder
+    /// on a drive that is not plugged in, or one of .7z files, stays.
+    /// </summary>
+    internal static List<RomFolderDef> StaleDetectedFolders(IReadOnlyList<RomFolderDef> folders)
+    {
+        var stale = new List<RomFolderDef>();
+        foreach (var f in folders.ToList())
+        {
+            if (!f.Detected || f.Playlist || EmulatedPlatforms.Find(f.PlatformId) is not { } platform) continue;
+            try { if (!Directory.Exists(f.Path)) continue; } catch { continue; }
+            if (Evidence(f.Path, platform) == RomEvidence.None) stale.Add(f);
+        }
+        return stale;
     }
 
     private static bool SafeExists(string path)
@@ -528,24 +552,67 @@ public static class EmulatorDetection
         return paths;
     }
 
-    /// <summary>True when the folder holds at least one file of the system's kind (for a system
-    /// of game folders, its game file). Stops at the first, and gives up after a few thousand
-    /// files so a folder full of something else cannot stall the scan.</summary>
-    private static bool HasRoms(string dir, EmulatedPlatforms.Def platform)
+    internal enum RomEvidence { None, Unsure, Roms }
+
+    /// <summary>
+    /// Whether a folder found on its own holds the system's games. Only a file of the system's
+    /// own kind counts (an .nds, a .gba; for a system of game folders, its game file), or a zip
+    /// with one inside. A zip by itself proves nothing: the zip extensions are on every cartridge
+    /// system, and a folder of zipped sound packs called "Sounds" went into the library as
+    /// sixty Nintendo DS games. A folder the user adds by hand still takes any zip.
+    ///
+    /// <see cref="RomEvidence.Unsure"/> is what cannot be looked into -- a .7z, an unreadable
+    /// zip, an arcade set (whose zip is the game), a folder too big to finish -- so it is never
+    /// enough to add a folder, and never a reason to drop one already in the library.
+    /// </summary>
+    internal static RomEvidence Evidence(string dir, EmulatedPlatforms.Def platform)
     {
-        var exts = platform.Extensions.Select(e => "." + e).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var native = platform.Extensions.Where(e => !EmulatedPlatforms.Archives.Contains(e))
+            .Select(e => "." + e).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var archives = platform.Extensions.Where(EmulatedPlatforms.Archives.Contains)
+            .Select(e => "." + e).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var unsure = false;
         try
         {
-            var looked = 0;
+            int looked = 0, peeked = 0;
             foreach (var f in Directory.EnumerateFiles(dir, "*",
                          new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }))
             {
-                if (exts.Contains(Path.GetExtension(f))) return true;
-                if (platform.GameFile is { } gameFile && Path.GetFileName(f).Equals(gameFile, StringComparison.OrdinalIgnoreCase)) return true;
-                if (++looked > 5000) return false;
+                var ext = Path.GetExtension(f);
+                if (native.Contains(ext)) return RomEvidence.Roms;
+                if (platform.GameFile is { } gameFile && Path.GetFileName(f).Equals(gameFile, StringComparison.OrdinalIgnoreCase)) return RomEvidence.Roms;
+                if (archives.Contains(ext))
+                {
+                    if (platform.ArchiveIsGame || !ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))
+                        unsure = true;
+                    else if (peeked >= MaxZipPeeks) { /* that many zips and not one game in them: these are not ROMs */ }
+                    else switch (ZipHolds(f, native))
+                    {
+                        case true: return RomEvidence.Roms;
+                        case false: peeked++; break;
+                        case null: unsure = true; break;
+                    }
+                }
+                if (++looked > 5000) return RomEvidence.Unsure;
             }
         }
-        catch { /* unreadable */ }
-        return false;
+        catch { return RomEvidence.Unsure; }
+        return unsure ? RomEvidence.Unsure : RomEvidence.None;
+    }
+
+    /// <summary>How many readable zips with no game in them settle it: a zipped ROM collection
+    /// has one in its very first zip, a folder of sound packs in none of them.</summary>
+    private const int MaxZipPeeks = 40;
+
+    /// <summary>True when the zip lists a file with one of the extensions, null when it cannot be
+    /// read. Only the zip's directory at its end is read (whole, on opening), not the files in it.</summary>
+    private static bool? ZipHolds(string zip, IReadOnlySet<string> exts)
+    {
+        try
+        {
+            using var archive = System.IO.Compression.ZipFile.OpenRead(zip);
+            return archive.Entries.Any(entry => exts.Contains(Path.GetExtension(entry.Name)));
+        }
+        catch { return null; }
     }
 }

@@ -1892,6 +1892,17 @@ Stop the scrolled grid from clipping through the All games header
 - `EmulatedPlatforms.Guess` decides a contained match by LENGTH, and "Super Nintendo Entertainment
   System" contains the NES's full name -- so the SNES's full name is in the list, or every SNES
   playlist filed itself under NES. The harness has both names.
+- **A folder's name and a zip are both weak evidence** (Dec 19 2026; the user's report: 60 Ovani sound
+  packs as Nintendo DS games). `Guess` took the longest system name found anywhere inside the folder's
+  name, so "Sounds" (the "nds" in it) was DS, and `HasRoms` took any .zip, which every cartridge system
+  lists. Names of four letters or fewer now match only a whole word, or with "roms"/"rom"/"games" run
+  on ("SNESRoms"). Detection asks `Evidence`: Roms for a file of the system's own kind or a zip
+  listing one (the zip's directory only), Unsure for a .7z, an unreadable zip, an arcade or Neo Geo set
+  (`ArchiveIsGame`: the zip is the game) or past 5,000 files, None otherwise; 40 readable zips with no
+  game settle it. Only Roms adds a folder. `StaleDetectedFolders` drops, at every detection run, a
+  detected non-playlist folder that is there and answers None (`DropRomFolder`, not ignored, so it can
+  be found again if it ever holds games). Folders added by hand still take any zip. Scratch harness
+  `romdetect-harness` (57 checks, names, synthetic folders, the real Documents\\Sounds read only).
 - Labels are not file names: `RomTitles.FromLabel` exists because `GetFileNameWithoutExtension`
   on "Dr. Mario (USA)" is "Dr".
 - Detected folders get an emulator from `PickEmulator`: the source's own program (a PCSX2 ini →

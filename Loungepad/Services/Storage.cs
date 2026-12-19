@@ -560,6 +560,14 @@ public class LibraryStore
         Save();
     }
 
+    /// <summary>Detection taking back a folder it should never have added. Unlike a removal by
+    /// hand the path is not ignored: if it ever does hold games, it may be found again.</summary>
+    public void DropRomFolder(string id)
+    {
+        lock (_gate) RomFolders.RemoveAll(f => f.Id == id);
+        Save();
+    }
+
     /// <summary>The folder's games go with it on the next scan, which only keeps what was scanned.</summary>
     public void RemoveRomFolder(string id)
     {

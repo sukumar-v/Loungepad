@@ -86,7 +86,18 @@ public static class EmulatedPlatforms
         /// the extensions are then only single-file archives of a whole game (.zar).
         /// </summary>
         public string? GameFile { get; init; }
+
+        /// <summary>
+        /// Set for a system whose game IS the archive (a MAME set is sf2.zip and nothing else),
+        /// so nothing inside the zip says what it is. Detection never takes such a folder on its
+        /// own -- a folder of zips could be anything -- and never drops one either.
+        /// </summary>
+        public bool ArchiveIsGame { get; init; }
     }
+
+    /// <summary>Archive extensions: a sound pack, a backup and a ROM set all look the same from
+    /// outside.</summary>
+    public static readonly IReadOnlySet<string> Archives = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "zip", "7z" };
 
     private static Def P(string id, string name, string shortName, string exts, int[] igdb, params string[] cores) =>
         new(id, name, shortName,
@@ -131,8 +142,8 @@ public static class EmulatedPlatforms
         P("xbox_og",   "Original Xbox",                 "Xbox",          "iso,xiso",                   new[] { 11 }),
         P("x360",      "Xbox 360",                      "Xbox 360",      "iso,xex,zar",                new[] { 12 }),
         // ---- Arcade and the rest ----
-        P("arcade",    "Arcade",                        "Arcade",        "zip,7z,chd",                 new[] { 52 },          "fbneo_libretro.dll", "mame_libretro.dll", "mame2003_plus_libretro.dll"),
-        P("neogeo",    "Neo Geo",                       "Neo Geo",       "zip,7z",                     new[] { 80, 79, 136 }, "fbneo_libretro.dll", "mame_libretro.dll"),
+        P("arcade",    "Arcade",                        "Arcade",        "zip,7z,chd",                 new[] { 52 },          "fbneo_libretro.dll", "mame_libretro.dll", "mame2003_plus_libretro.dll") with { ArchiveIsGame = true },
+        P("neogeo",    "Neo Geo",                       "Neo Geo",       "zip,7z",                     new[] { 80, 79, 136 }, "fbneo_libretro.dll", "mame_libretro.dll") with { ArchiveIsGame = true },
         P("tg16",      "TurboGrafx-16 / PC Engine",     "TG-16",         Z("pce,sgx"),                 new[] { 86, 128 },     "mednafen_pce_libretro.dll", "mednafen_pce_fast_libretro.dll"),
         P("tgcd",      "TurboGrafx-CD",                 "TG-CD",         "cue,chd,m3u",                new[] { 150 },         "mednafen_pce_libretro.dll", "mednafen_pce_fast_libretro.dll"),
         P("atari2600", "Atari 2600",                    "2600",          Z("a26,bin"),                 new[] { 59 },          "stella_libretro.dll", "stella2014_libretro.dll"),
@@ -161,12 +172,18 @@ public static class EmulatedPlatforms
     /// </summary>
     public static string? Guess(string folderName)
     {
-        var name = folderName.ToLowerInvariant().Replace('_', ' ').Replace('-', ' ').Trim();
-        var compact = name.Replace(" ", "");
+        var lower = folderName.ToLowerInvariant();
+        // Words: anything that is not a letter or digit separates them ("PS2_ISOs", "Roms - NDS").
+        var words = " " + string.Join(' ', new string(lower.Select(c => char.IsLetterOrDigit(c) ? c : ' ').ToArray())
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)) + " ";
+        var compact = words.Replace(" ", "");
         if (compact.Length == 0) return null;
         // An exact name first. Then the LONGEST name the folder contains -- "roms snes" is still
         // SNES, and "sega genesis" is Genesis, not the "nes" inside it. Two-letter names ("gb",
-        // "md") are only ever matched exactly: "gb" is inside far too many words.
+        // "md") are only ever matched exactly: "gb" is inside far too many words. Names of three
+        // or four letters only match a whole word, or one with "roms" or "games" run onto it
+        // ("SNESRoms"): "nds" is inside "Sounds", "nes" inside "Business", "sms" inside "Prisms",
+        // and a folder of sound packs called Sounds was taken for a Nintendo DS collection.
         foreach (var (needle, id) in FolderNames)
             if (compact == needle.Replace(" ", "")) return id;
         string? best = null;
@@ -174,10 +191,20 @@ public static class EmulatedPlatforms
         foreach (var (needle, id) in FolderNames)
         {
             var n = needle.Replace(" ", "");
-            if (n.Length > bestLength && compact.Contains(n)) { best = id; bestLength = n.Length; }
+            if (n.Length <= bestLength) continue;
+            var hit = n.Length > ShortName
+                ? compact.Contains(n)
+                : WordSuffixes.Any(s => words.Contains(" " + needle + s + " "));
+            if (hit) { best = id; bestLength = n.Length; }
         }
         return best;
     }
+
+    /// <summary>A name this long or shorter (spaces left out) only matches a whole word.</summary>
+    private const int ShortName = 4;
+
+    /// <summary>What may be run onto a short name and still leave it a word: "snesroms", "gbagames".</summary>
+    private static readonly string[] WordSuffixes = { "", "roms", "rom", "games" };
 
     /// <summary>Every name a folder for the system is likely to carry. Order only matters for an
     /// exact match; a contained match is decided by length.</summary>
