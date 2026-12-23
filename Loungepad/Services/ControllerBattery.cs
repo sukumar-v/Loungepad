@@ -72,6 +72,10 @@ public static class ControllerBattery
         return null;
     }
 
+    /// <summary>The charge a pad gave in its own reports: a Steam Controller's, whose puck passes
+    /// it on. Nothing else in Windows knows it.</summary>
+    public static BatteryState FromReport(int percent, bool charging) => new(true, percent, charging, PercentToCoarse(percent));
+
     /// <param name="hidInstanceId">Set when the pad in use is one the launcher reads itself over
     /// HID (a DualSense, say). Neither WinRT nor XInput knows that pad exists, and asking them
     /// would hand back the charge of whatever Xbox pad is also attached.</param>

@@ -44,7 +44,7 @@ https://github.com/user-attachments/assets/0aa19943-f788-4f97-ac93-ffba33159b6f
 Most couch launchers stop once a game starts. Loungepad covers everything after it:
 
 - **The left stick is the mouse**, the right stick scrolls, and A and B click, anywhere in Windows.
-  A DualSense touchpad works like a laptop's.
+  A DualSense touchpad works like a laptop's, and a Steam Controller's touchpads point and scroll.
 - **The Power Wheel.** Tap the Xbox button (PS or Home on other pads) anywhere, even mid-game, to
   switch windows, close what's stuck, open your shortcuts, or rest the TV. Hold it to bring
   Loungepad back.

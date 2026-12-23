@@ -35,12 +35,15 @@ internal static class SteamDesktopLayout
     public const string Title = "Loungepad";
     public const string BakSuffix = ".loungepad-bak";
 
+    /// <summary>The 2026 Steam Controller, which Steam gives the Steam Deck's desktop layout.</summary>
+    private const string SteamPadType = "controller_triton";
+
     /// <summary>Every type Steam has a desktop template for under controller_base, bar the Steam
-    /// Controller and the Steam Deck, whose desktop layout is the point of the hardware.</summary>
+    /// Deck, and the Steam Controller now that Loungepad reads it.</summary>
     public static readonly string[] Types =
     {
         "controller_xbox360", "controller_xboxone", "controller_ps4", "controller_ps5",
-        "controller_switch_pro", "controller_generic",
+        "controller_switch_pro", "controller_generic", SteamPadType,
     };
 
     /// <summary>The signed-in account's controller config folder, or null with no Steam or no account.</summary>
@@ -70,6 +73,10 @@ internal static class SteamDesktopLayout
         {
             foreach (var type in Types)
             {
+                // Only once Steam has met one. The type was added after the switch: without this,
+                // everybody who had switched Steam off would find it on again over a pad they do
+                // not own.
+                if (type == SteamPadType && !File.Exists(ConfigsetPath(dir, type))) continue;
                 var layout = LayoutPath(dir, type);
                 if (!File.Exists(layout) || !IsEmptyLayout(File.ReadAllText(layout))) return false;
                 var configset = ConfigsetPath(dir, type);

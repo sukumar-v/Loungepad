@@ -122,12 +122,16 @@ a menu remote:
   stealing focus; nudge the stick or a real mouse and it comes straight back. Optionally
   system-wide, so it stays hidden out on the desktop too.
 - **Any controller.** Xbox pads through XInput; a DualSense, a DualShock 4, a Switch Pro
-  controller (over Bluetooth) or a generic pad through Raw Input, so they keep working while a
-  game is in front. The button hints along the bottom, in every menu and in Settings are drawn as
-  the buttons of the pad in your hand: the green A becomes a cross the moment you pick up a
-  DualSense, and turns into a key cap when you touch the keyboard. A DualSense's touchpad works
+  controller (over Bluetooth) or a generic pad through Raw Input, and the 2026 Steam Controller
+  from its own reports, so they keep working while a game is in front. The button hints
+  along the bottom, in every menu and in Settings are drawn as the buttons of the pad in your
+  hand: the green A becomes a cross the moment you pick up a DualSense, and turns into a key cap
+  when you touch the keyboard. A DualSense's touchpad works
   like a laptop's: the pointer, tap and press to click, tap-and-drag, two-finger scroll and
-  right-click, and pinch to zoom.
+  right-click, and pinch to zoom. On a Steam Controller the right touchpad moves the pointer and
+  clicks when pressed, and the left one scrolls and right-clicks when pressed. Steam does not have
+  to be running. If it is, and the pad does everything twice on the desktop, turn off Settings →
+  Controller → Windows and Steam → Steam on the controller.
 - **A keyboard and mouse work too.** Arrows move, Enter selects, Esc goes back, X and Y are
   themselves and `/` searches; on the library, Tab opens Settings, `` ` `` opens Stats and Ctrl
   opens a game's options. **H** minimizes Loungepad from any screen, and the tray icon brings it

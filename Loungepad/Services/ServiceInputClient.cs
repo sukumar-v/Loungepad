@@ -90,6 +90,24 @@ internal sealed class ServiceInputClient : IDisposable
         lock (_gate) { _movePointer = movePointer; _scrollWheel = scrollWheel; _policyAt = Stopwatch.GetTimestamp(); }
     }
 
+    /// <summary>Whether a Steam Controller is to be kept from being its own mouse and keyboard
+    /// (HidGamepadReader.HoldSteamPads), for the agent, which is the one reading it.</summary>
+    public bool HoldPad { get => Volatile.Read(ref _holdPad); set => Volatile.Write(ref _holdPad, value); }
+    private bool _holdPad = true;
+
+    /// <summary>
+    /// The pad in hand is one the installed service cannot see: a Steam Controller, beside a service
+    /// from before it knew them. Such an agent also throws away every event it is handed while it
+    /// sees no pad at all (its neutral gate never arms), so for as long as that pad drives, input is
+    /// sent from this process, as it is with no service.
+    /// </summary>
+    public bool SendLocally { get => Volatile.Read(ref _sendLocally); set => Volatile.Write(ref _sendLocally, value); }
+    private bool _sendLocally;
+
+    /// <summary>The connected agent reads Steam Controllers itself. Known from its first reply,
+    /// before ConnectionChanged says it is connected.</summary>
+    public bool AgentReadsSteamPads { get { lock (_gate) return _snapshot?.SteamPads == true; } }
+
     private (bool Move, bool Wheel) PointerPolicy()
     {
         lock (_gate) return Stopwatch.GetElapsedTime(_policyAt).TotalMilliseconds < 50 ? (_movePointer, _scrollWheel) : (false, false);
@@ -120,7 +138,7 @@ internal sealed class ServiceInputClient : IDisposable
     {
         lock (_gate)
         {
-            if (!Connected) return NativeMethods.SendInputLocal(inputs);
+            if (!Connected || SendLocally) return NativeMethods.SendInputLocal(inputs);
             if (inputs.Length > 128 || _pending.Count >= 64) return 0;
             _pending.Enqueue(inputs);
             _inputWake.Set();
@@ -156,7 +174,7 @@ internal sealed class ServiceInputClient : IDisposable
                     timeout.CancelAfter(500);
                     var (movePointer, scrollWheel) = PointerPolicy();
                     await Protocol.Write(pipe, new AgentRequest(Protocol.Version, events.ToArray(), Profile: sentProfile == profile ? null : profile,
-                        MovePointer: movePointer, ScrollWheel: scrollWheel), timeout.Token);
+                        MovePointer: movePointer, ScrollWheel: scrollWheel, HoldPad: HoldPad), timeout.Token);
                     var reply = await Protocol.Read<AgentReply>(pipe, timeout.Token);
                     if (reply.Version != Protocol.Version || !reply.DefaultDesktop) throw new IOException("Unsupported input agent");
                     sentProfile = profile;

@@ -496,6 +496,34 @@ Stop the scrolled grid from clipping through the All games header
   Win+PrintScreen for everything else, the combo included -- it used to send F12 regardless, which in
   a browser opens the developer tools. **Verified by the user on a DualSense over a game** (Oct 6
   2026, "working as expected"); the Switch Pro's Capture is still untried on hardware.
+- **The 2026 Steam Controller ("Triton") is read from its vendor reports** (Dec 23 2026, the user's
+  ask; layout "steam"). Windows shows it, or its puck, as mice, keyboards and FF00 collections, so
+  neither XInput nor Raw Input's gamepad pages have anything. PIDs 28DE:1302 cable, 1303 Bluetooth,
+  1304/1305 pucks; a puck has four slots (usage FF00/01 on MI_02 to MI_05), only the one with a pad
+  in it reports. `HidPad.Direct` pads are read by a `ReadFile` thread always, never Raw Input, and
+  are `Live` only while state reports come. The byte layout is SDL's `SDL_hidapi_steam_triton.c`
+  and is in `ParseSteam`. **Verified on hardware through the 1304 puck**: every mapped button, both
+  sticks and triggers, both touchpads and their presses, battery, the pad switching off and coming
+  back. Not tried: the cable, Bluetooth, the 1305 puck, UAC and the sign-in screen. The grips and
+  "..." have no XInput bit and do nothing. The 2015 controller is another protocol, not read.
+- **Its own mouse and keyboard ("lizard mode") is held off by a feature report every 2.5 s**
+  (`SendHold`, `HoldSteamPads`); the pad's watchdog brings it back about 10 s after the last one.
+  Counted from the pad's own mouse device: 1 event in 80 s held, 900 in the 10 s after the
+  watchdog. Held only while something of ours maps the pad: let go in a game that has it to itself
+  and over a desktop the launcher cannot reach. Setting 9 cannot be read back; count events instead.
+- The touchpads feed `TouchpadGestures` as finger counts: right = one finger (pointer, press = left
+  click), left = two (scroll, press = right click). The left takes over from a thumb resting on the
+  right one, and the right has to lift and land again after it.
+- **An input service from before this (1.12.1 and older) cannot see the pad**, and its neutral gate
+  drops every event it is sent while it sees none. `AgentReply.SteamPads` says whether the agent
+  reads it; without it the launcher keeps a reader for Steam pads only (`ReadSteamPadsOnly`) and
+  sends that pad's input itself (`SteamBeside`, `SendLocally`). UAC and sign-in need the updated
+  service. `AgentRequest.HoldPad` carries the hold to an agent that does read it.
+- With Steam open its Deck desktop layout is applied to this pad (`controller_triton`), so
+  `SteamDesktopLayout.Types` has it; `AllEmpty` asks for it only once Steam has a configset for one,
+  or everybody's "Steam on the controller" switch would have flipped back on.
+- `--steam-pad-probe <s>` in the input tests prints what the reader decodes from a real one and
+  counts the pad's own mouse events; the Steam button lets go of the hold.
 - "Which pad is driving" is decided by movement against an **anchor** (`StickNoise`, 5% of
   travel), not the previous tick: a DualSense streams a report every 4 ms and its sticks rest a
   few percent off centre, so a per-tick delta never crossed the threshold on a slow push and a

@@ -13,6 +13,90 @@ using Microsoft.Win32.SafeHandles;
 // stick was pushed. Nothing here injects input.
 internal static class MotionProbes
 {
+    /// <summary>
+    /// A Steam Controller's buttons, touchpads and battery as the reader decodes them, printed as
+    /// they change, with a count of what the pad sent by itself as a mouse and a keyboard. That has
+    /// to stay at nothing while the reader holds it. Pressing the Steam button lets go of the hold:
+    /// within a few seconds the right touchpad has to move the pointer again, which is the pad's own
+    /// watchdog. The probe ends 20 s after that, or when its time is up.
+    /// </summary>
+    public static void SteamPad(int seconds)
+    {
+        InputLog.Sink = m => Console.WriteLine("reader: " + m);
+        HidGamepadReader hid = null!;
+        int mouse = 0, keys = 0;
+        var clock = Stopwatch.StartNew();
+        var ready = new ManualResetEventSlim();
+        var host = new Thread(() =>
+        {
+            var source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Loungepad probe")
+            { ParentWindow = new IntPtr(-3), WindowStyle = 0, Width = 0, Height = 0 });
+            source.AddHook((IntPtr hwnd, int msg, IntPtr w, IntPtr l, ref bool handled) =>
+            {
+                if (msg != HidNative.WM_INPUT) return IntPtr.Zero;
+                uint size = 0;
+                HidNative.GetRawInputData(l, HidNative.RID_INPUT, null, ref size, HidNative.RawInputHeaderSize);
+                var data = new byte[size];
+                if (size < 24 || HidNative.GetRawInputData(l, HidNative.RID_INPUT, data, ref size, HidNative.RawInputHeaderSize) == unchecked((uint)-1)) return IntPtr.Zero;
+                if (HidPad.DeviceName(new IntPtr(BitConverter.ToInt64(data, 8)))?.Contains("VID_28DE", StringComparison.OrdinalIgnoreCase) != true) return IntPtr.Zero;
+                if (BitConverter.ToUInt32(data, 0) == 0) Interlocked.Increment(ref mouse); else Interlocked.Increment(ref keys);
+                return IntPtr.Zero;
+            });
+            var devices = new[] { HidNative.USAGE_MOUSE, HidNative.USAGE_KEYBOARD }.Select(u => new HidNative.RAWINPUTDEVICE
+            { usUsagePage = HidNative.USAGE_PAGE_GENERIC, usUsage = u, dwFlags = HidNative.RIDEV_INPUTSINK, hwndTarget = source.Handle }).ToArray();
+            Console.WriteLine($"watching mice and keyboards: {HidNative.RegisterRawInputDevices(devices, 2, (uint)Marshal.SizeOf<HidNative.RAWINPUTDEVICE>())}");
+            hid = new HidGamepadReader { HoldSteamPads = true };
+            hid.ReadSteamPadsOnly();
+            ready.Set();
+            Dispatcher.Run();
+        }) { IsBackground = true };
+        host.SetApartmentState(ApartmentState.STA);
+        host.Start();
+        ready.Wait();
+        void Say(string text) { Console.WriteLine($"{clock.Elapsed.TotalSeconds,6:0.0}s  {text}"); Console.Out.Flush(); }
+        string last = "";
+        long released = 0, dx = 0, dy = 0, nextCount = 0;
+        int saidMouse = 0, saidKeys = 0;
+        while (clock.Elapsed.TotalSeconds < seconds && (released == 0 || clock.ElapsedMilliseconds - released < 20_000))
+        {
+            var s = hid.Snapshot();
+            var p = s.Pad;
+            static string Dir(short x, short y) => Math.Max(Math.Abs((int)x), Math.Abs((int)y)) < 16000 ? "-"
+                : Math.Abs((int)x) > Math.Abs((int)y) ? (x > 0 ? "right" : "left") : (y > 0 ? "up" : "down");
+            string now = !s.Present ? "no pad" : $"buttons [{ButtonNames(p.wButtons)}] L2 {(p.bLeftTrigger > 100 ? "in" : "-")} R2 {(p.bRightTrigger > 100 ? "in" : "-")} "
+                + $"left stick {Dir(p.sThumbLX, p.sThumbLY)} right stick {Dir(p.sThumbRX, p.sThumbRY)} "
+                + $"touch {(s.TouchFingers == 0 ? "-" : s.TouchFingers == 1 ? "right pad" : "left pad")}{(s.TouchClick ? " pressed" : "")} battery {s.Battery?.ToString() ?? "?"}{(s.Charging ? " charging" : "")}";
+            if (s.TouchFingers > 0) { dx += s.TouchDx; dy += s.TouchDy; }
+            if (now != last)
+            {
+                Say(now + (s.TouchFingers == 0 && (dx, dy) != (0, 0) ? $"   (that touch travelled {dx}, {dy})" : ""));
+                if (s.TouchFingers == 0) dx = dy = 0;
+                last = now;
+            }
+            if (released == 0 && (p.wButtons & NativeMethods.XINPUT_GAMEPAD_GUIDE) != 0)
+            {
+                released = clock.ElapsedMilliseconds; hid.HoldSteamPads = false;
+                Say($"--- hold let go; until here the pad sent {mouse} mouse and {keys} keyboard events of its own");
+            }
+            if (clock.ElapsedMilliseconds > nextCount && (mouse != saidMouse || keys != saidKeys))
+            {
+                nextCount = clock.ElapsedMilliseconds + 1000; saidMouse = mouse; saidKeys = keys;
+                Say($"the pad's own events: {mouse} mouse, {keys} keyboard");
+            }
+            Thread.Sleep(4);
+        }
+        Say($"end: {mouse} mouse and {keys} keyboard events of the pad's own in all");
+        hid.Dispose();
+    }
+
+    private static string ButtonNames(ushort b) => string.Join(" ", new (ushort Bit, string Name)[]
+    {
+        (NativeMethods.XINPUT_GAMEPAD_A, "A"), (NativeMethods.XINPUT_GAMEPAD_B, "B"), (NativeMethods.XINPUT_GAMEPAD_X, "X"), (NativeMethods.XINPUT_GAMEPAD_Y, "Y"),
+        (NativeMethods.XINPUT_GAMEPAD_DPAD_UP, "Up"), (NativeMethods.XINPUT_GAMEPAD_DPAD_RIGHT, "Right"), (NativeMethods.XINPUT_GAMEPAD_DPAD_DOWN, "Down"), (NativeMethods.XINPUT_GAMEPAD_DPAD_LEFT, "Left"),
+        (NativeMethods.XINPUT_GAMEPAD_LEFT_SHOULDER, "L1"), (NativeMethods.XINPUT_GAMEPAD_RIGHT_SHOULDER, "R1"), (NativeMethods.XINPUT_GAMEPAD_LEFT_THUMB, "L3"), (NativeMethods.XINPUT_GAMEPAD_RIGHT_THUMB, "R3"),
+        (NativeMethods.XINPUT_GAMEPAD_BACK, "View"), (NativeMethods.XINPUT_GAMEPAD_START, "Menu"), (NativeMethods.XINPUT_GAMEPAD_GUIDE, "Steam"),
+    }.Where(n => (b & n.Bit) != 0).Select(n => n.Name));
+
     /// <summary>Three seconds of snapshots from a reader of our own: which pads, how often the
     /// "last reported" pad changes, each pad's report rate and its stick reading.</summary>
     /// <summary>With <paramref name="xbox"/>, Xbox pads are read over HID too (the agent's Winlogon

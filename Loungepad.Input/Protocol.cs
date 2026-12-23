@@ -82,9 +82,9 @@ internal sealed record AgentHealth(long Tick, int Session, int ProcessId, string
 // an older agent never claims the pointer and the launcher moves it through the pipe as before;
 // an older launcher never asks, and the new agent injects only what it is sent.
 internal sealed record AgentRequest(int Version, InputEvent[] Events, bool Quiet = false, InputProfile? Profile = null,
-    bool MovePointer = false, bool ScrollWheel = false);
+    bool MovePointer = false, bool ScrollWheel = false, bool? HoldPad = null);
 internal sealed record AgentReply(int Version, bool DefaultDesktop, bool XInputPresent,
-    NativeMethods.XINPUT_STATE Xbox, HidPadSnapshot Hid, bool PointerOwner = false);
+    NativeMethods.XINPUT_STATE Xbox, HidPadSnapshot Hid, bool PointerOwner = false, bool SteamPads = false);
 
 // No native pointers or INPUT unions on the wire.
 internal sealed record InputEvent(uint Type, int X, int Y, uint Data, uint Flags, ushort Key, ushort Scan)

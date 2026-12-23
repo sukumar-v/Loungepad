@@ -101,7 +101,13 @@ public partial class MainWindow : Window
         _serviceInput.ConnectionChanged += connected => Dispatcher.BeginInvoke(() =>
         {
             if (_inputClosing) return;
-            if (connected) _hid.Dispose();
+            if (connected)
+            {
+                // The service reads the pads. One from before it knew a Steam Controller leaves
+                // that pad to this process.
+                _hid.Dispose();
+                if (!_serviceInput.AgentReadsSteamPads) _hid.ReadSteamPadsOnly();
+            }
             else if (_hwnd != IntPtr.Zero)
             {
                 _hid.Dispose();
@@ -220,6 +226,7 @@ public partial class MainWindow : Window
         {
             _inputClosing = true;
             _restTimer.Stop();
+            _deviceTimer.Stop();
             // Never leave a game frozen behind an exiting launcher: nothing else could thaw it.
             _launcher.Resume();
             _hid.SetQuiet(false);
@@ -286,6 +293,7 @@ public partial class MainWindow : Window
         // The display coming on by itself while resting is what rest mode dims again.
         var displayState = NativeMethods.GUID_CONSOLE_DISPLAY_STATE;
         _displayStateNotification = NativeMethods.RegisterPowerSettingNotification(_hwnd, ref displayState, NativeMethods.DEVICE_NOTIFY_WINDOW_HANDLE);
+        _deviceTimer.Tick += (_, _) => OnDevicesSettled();
         _gamepad.Start();
         _serviceInput.Start(_settings.Settings);
     }
@@ -308,6 +316,19 @@ public partial class MainWindow : Window
 
     private async void StartWebViewInitialization() => await InitWebViewAsync();
 
+    private const int WM_DEVICECHANGE = 0x0219, DBT_DEVNODES_CHANGED = 7;
+    private readonly System.Windows.Threading.DispatcherTimer _deviceTimer = new() { Interval = TimeSpan.FromMilliseconds(700) };
+
+    /// <summary>Devices have settled after a change: look for a Steam Controller again. Not while
+    /// the service reads the pads, which looks by itself.</summary>
+    private void OnDevicesSettled()
+    {
+        _deviceTimer.Stop();
+        if (_inputClosing || (_serviceInput.Connected && _serviceInput.AgentReadsSteamPads)) return;
+        if (_serviceInput.Connected) _hid.ReadSteamPadsOnly();
+        else _hid.RefreshDirectDevices();
+    }
+
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         // Not marked handled: WM_INPUT has to reach DefWindowProc so the system can release
@@ -323,6 +344,13 @@ public partial class MainWindow : Window
             }
         }
         else if (msg == HidNative.WM_INPUT_DEVICE_CHANGE) _hid.OnDeviceChange(wParam, lParam);
+        else if (msg == WM_DEVICECHANGE && wParam.ToInt64() == DBT_DEVNODES_CHANGED)
+        {
+            // Something was plugged in or pulled out, and Raw Input never says so for a Steam
+            // Controller's puck (nothing is registered for its page). These come in bursts.
+            _deviceTimer.Stop();
+            _deviceTimer.Start();
+        }
         else if (msg == NativeMethods.WM_POWERBROADCAST)
         {
             int what = (int)wParam.ToInt64();
@@ -909,7 +937,7 @@ public partial class MainWindow : Window
     /// that wants some of the pad's buttons, or null once it has closed.</summary>
     public void SetModalPadHandler(Func<string, bool>? handler) => _gamepad.ModalButtonHandler = handler;
 
-    /// <summary>The family of the pad in hand -- xbox, playstation, switch, generic -- for a window
+    /// <summary>The family of the pad in hand -- xbox, playstation, switch, steam, generic -- for a window
     /// of ours that draws button hints of its own.</summary>
     public string PadFamily => _gamepad.ActiveLayout;
 

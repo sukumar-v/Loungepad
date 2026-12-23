@@ -97,7 +97,7 @@ Loungepad/
     RetroArchPlaylists.cs Reads RetroArch's .lpl playlists: ROM path, database label, core
     GamepadService.cs     Gamepad polling: UI navigation events + gamepad-mouse (SendInput/SetCursorPos),
                           merging XInput with the HID reader; publishes which pad family is in use
-    HidGamepadReader.cs   Raw Input + hid.dll: DualSense, Switch Pro and generic pads, in XInput's shape
+    HidGamepadReader.cs   Raw Input + hid.dll: DualSense, Switch Pro, Steam Controller and generic pads, in XInput's shape
     VirtualKeyboardService.cs  Touch keyboard (TabTip) via ITipInvocation COM
     CursorService.cs      Optional system-wide pointer hiding while the D-pad drives
     StartupService.cs     HKCU Run key registration
@@ -270,6 +270,14 @@ Loungepad/
     tap-and-drag, scroll direction and scroll speed are under Settings → Controller. The touch data sits in the vendor part of
     the pad's report, so Sony pads are read from their full report directly; on Bluetooth the
     launcher asks the pad for that report the way Steam does.
+  - **The 2026 Steam Controller** is not a gamepad to Windows: it (or its puck) shows up as mice,
+    keyboards and vendor collections. The vendor one is opened and read directly, with no Raw Input
+    registration. Left alone the pad is its own mouse and keyboard ("lizard mode"), so while
+    Loungepad is what maps it a feature report every 2.5 s switches that off; the pad switches it
+    back on by itself about ten seconds after the reports stop, which is what happens in a game that
+    has the pad to itself. The right touchpad reports as one finger and the left as two, so the
+    gestures above do the pointing, scrolling and both clicks. The grip buttons and "..." are not
+    read. The 2015 Steam Controller speaks another protocol and is not supported.
   - Known limits: a Switch Pro controller over USB sends nothing until it has been through
     Nintendo's handshake, so connect it over Bluetooth. Battery is shown for Bluetooth pads
     only, and for a pad on the cable it is whatever Windows last saw over Bluetooth.

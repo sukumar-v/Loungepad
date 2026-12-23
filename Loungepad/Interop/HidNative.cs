@@ -34,6 +34,8 @@ internal static class HidNative
     public const ushort USAGE_GAMEPAD = 0x05;
     public const ushort USAGE_MOUSE = 0x02;
     public const ushort USAGE_KEYBOARD = 0x06;
+    /// <summary>The vendor page a Steam Controller's own reports are declared on (usage 1).</summary>
+    public const ushort USAGE_PAGE_VENDOR = 0xFF00;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RAWINPUTDEVICE
@@ -175,6 +177,11 @@ internal static class HidNative
     /// </summary>
     [DllImport("hid.dll")]
     public static extern bool HidD_GetFeature(SafeFileHandle hidDeviceObject, byte[] reportBuffer, uint reportBufferLength);
+
+    /// <summary>Write a feature report: how a Steam Controller is told to stop being a mouse and a
+    /// keyboard of its own (HidPad.SendHold).</summary>
+    [DllImport("hid.dll", SetLastError = true)]
+    public static extern bool HidD_SetFeature(SafeFileHandle hidDeviceObject, byte[] reportBuffer, uint reportBufferLength);
 
     // A handle with no access rights is enough for HidD_GetProductString, and it is the only
     // kind that opens while another program -- Steam, say -- holds the pad exclusively.

@@ -763,6 +763,16 @@ public partial class KeyboardWindow : Window
                     "Menu" => ("+", null, PillInkColor), "View" => ("−", null, PillInkColor),
                     _ => (hint, null, PillInkColor),
                 };
+            case "steam":
+                return hint switch
+                {
+                    "A" or "B" or "X" or "Y" => (hint, DarkDisc, white),
+                    "LB" => ("L1", null, PillInkColor), "RB" => ("R1", null, PillInkColor),
+                    "LT" => ("L2", null, PillInkColor), "RT" => ("R2", null, PillInkColor),
+                    "LS" => ("L3", null, PillInkColor), "RS" => ("R3", null, PillInkColor),
+                    "Menu" => ("☰", null, PillInkColor), "View" => ("❐", null, PillInkColor),
+                    _ => (hint, null, PillInkColor),
+                };
             case "generic":
                 // No letters to show for a pad we know nothing about: the position is the name.
                 return hint switch

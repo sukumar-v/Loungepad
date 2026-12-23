@@ -44,6 +44,11 @@ internal static class Program
                 MotionProbes.Hid(xbox, seconds > 0 ? seconds : 3);
                 return 0;
             }
+            if (args.Length is 1 or 2 && args[0] == "--steam-pad-probe")
+            {
+                MotionProbes.SteamPad(args.Length == 2 && int.TryParse(args[1], out int steamSeconds) ? steamSeconds : 60);
+                return 0;
+            }
             if (args.Length is 2 or 3 && args[0] == "--pointer-trace" && int.TryParse(args[1], out int traceSeconds))
             {
                 MotionProbes.PointerTrace(traceSeconds, waitForMotion: args.Length == 3 && args[2] == "wait");
@@ -119,6 +124,7 @@ internal static class Program
             Mapping();
             Pointer();
             OnePadPerController();
+            SteamController();
             Framing().GetAwaiter().GetResult();
             SpoofPipe().GetAwaiter().GetResult();
             SecureKeyboard();
@@ -188,6 +194,65 @@ internal static class Program
             "a missing serial cannot say two instances of one model differ");
         Check(!HidPad.SamePhysicalPad(0x054C, 0x0CE6, "0c27565b1c5b", 0x054C, 0x0CE6, "0c27565b1c5c"), "two serials are two pads of one model");
         Check(!HidPad.SamePhysicalPad(0x054C, 0x0CE6, "", 0x054C, 0x09CC, ""), "a different product is a different pad");
+    }
+
+    // The 2026 Steam Controller, read from its own reports: each button's bit, the axes, the two
+    // touchpads and which of them speaks, the longer report's offset, and the status reports.
+    private static void SteamController()
+    {
+        static byte[] Report(uint buttons, byte id = 0x42, short lt = 0, short rt = 0, short lx = 0, short ly = 0, short rx = 0, short ry = 0,
+            short lpx = 0, short lpy = 0, short rpx = 0, short rpy = 0)
+        {
+            var r = new byte[64];
+            r[0] = id;
+            BitConverter.GetBytes(buttons).CopyTo(r, 2);
+            short[] sticks = { lt, rt, lx, ly, rx, ry };
+            for (int i = 0; i < sticks.Length; i++) BitConverter.GetBytes(sticks[i]).CopyTo(r, 6 + i * 2);
+            int pads = id == 0x47 ? 20 : 18;
+            BitConverter.GetBytes(lpx).CopyTo(r, pads); BitConverter.GetBytes(lpy).CopyTo(r, pads + 2);
+            BitConverter.GetBytes(rpx).CopyTo(r, pads + 6); BitConverter.GetBytes(rpy).CopyTo(r, pads + 8);
+            return r;
+        }
+        static (XINPUT_GAMEPAD Pad, TouchSample Touch) Read(HidPad p, byte[] r) =>
+            p.ParseSteam(r, 54, out var pad, out var touch) ? (pad, touch) : throw new Exception("report refused");
+
+        Check(HidPad.IsSteamPad(0x28DE, 0x1304) && HidPad.IsSteamPad(0x28DE, 0x1302) && !HidPad.IsSteamPad(0x28DE, 0x1142) && !HidPad.IsSteamPad(0x054C, 0x1304),
+            "the 2026 Steam Controller is told from the 2015 one and from other makers' pads");
+        var map = new (uint Bit, ushort Button)[]
+        {
+            (0x1, XINPUT_GAMEPAD_A), (0x2, XINPUT_GAMEPAD_B), (0x4, XINPUT_GAMEPAD_X), (0x8, XINPUT_GAMEPAD_Y),
+            (0x20, XINPUT_GAMEPAD_RIGHT_THUMB), (0x40, XINPUT_GAMEPAD_START), (0x200, XINPUT_GAMEPAD_RIGHT_SHOULDER),
+            (0x400, XINPUT_GAMEPAD_DPAD_DOWN), (0x800, XINPUT_GAMEPAD_DPAD_RIGHT), (0x1000, XINPUT_GAMEPAD_DPAD_LEFT), (0x2000, XINPUT_GAMEPAD_DPAD_UP),
+            (0x4000, XINPUT_GAMEPAD_BACK), (0x8000, XINPUT_GAMEPAD_LEFT_THUMB), (0x10000, XINPUT_GAMEPAD_GUIDE), (0x80000, XINPUT_GAMEPAD_LEFT_SHOULDER),
+        };
+        using var pad = HidPad.SteamForTest();
+        Check(map.All(m => Read(pad, Report(m.Bit)).Pad.wButtons == m.Button), "each Steam Controller button is its XInput button and no other");
+        Check(Read(pad, Report(0x10 | 0x80 | 0x100 | 0x20000 | 0x40000)).Pad.wButtons == 0, "the grips and the ... button press nothing");
+        var axes = Read(pad, Report(0, lt: 16384, rt: 32767, lx: -32768, ly: 32767, rx: 1200, ry: -5)).Pad;
+        Check(axes is { sThumbLX: -32768, sThumbLY: 32767, sThumbRX: 1200, sThumbRY: -5, bLeftTrigger: 128, bRightTrigger: 255 }, "sticks and triggers");
+        Check(Read(pad, Report(0x8000000, lt: 300)).Pad.bLeftTrigger == 255 && Read(pad, Report(0, rt: -40)).Pad.bRightTrigger == 0, "a trigger's click is a full pull, and noise below zero is none");
+
+        const uint RightTouch = 0x200000, RightPress = 0x400000, LeftTouch = 0x2000000, LeftPress = 0x4000000;
+        var landed = Read(pad, Report(RightTouch, rpx: 10000, rpy: 10000)).Touch;
+        var moved = Read(pad, Report(RightTouch, rpx: 15120, rpy: 4880)).Touch;
+        Check(landed is { Dx: 0, Dy: 0, Fingers: 1 } && moved is { Dx: 100, Dy: 100, Fingers: 1, Click: false }, "the right touchpad is one finger, down positive, with no jump where it lands");
+        Check(Read(pad, Report(RightTouch | RightPress, rpx: 15120, rpy: 4880)).Touch.Click, "pressing the right touchpad clicks");
+        var taken = Read(pad, Report(RightTouch | LeftTouch, rpx: 15120, rpy: 4880, lpx: -9000)).Touch;
+        var scrolled = Read(pad, Report(RightTouch | LeftTouch, rpx: 30000, rpy: 4880, lpx: -9000, lpy: 5120)).Touch;
+        Check(taken is { Dx: 0, Dy: 0, Fingers: 2 } && scrolled is { Dx: 0, Dy: -100, Fingers: 2 }, "the left touchpad scrolls, and takes over from a thumb resting on the right one");
+        Check(Read(pad, Report(LeftTouch | LeftPress, lpx: -9000, lpy: 5120)).Touch is { Fingers: 2, Click: true }, "pressing the left touchpad is a two-finger press");
+        Check(Read(pad, Report(0)).Touch.Fingers == 0, "lifting ends the touch");
+        Read(pad, Report(RightTouch, 0x47, rpx: 1024));
+        Check(Read(pad, Report(RightTouch | 1, 0x47, lx: 77, rpx: 6144)) is { Touch.Dx: 100, Pad: { sThumbLX: 77, wButtons: XINPUT_GAMEPAD_A } }, "the longer report's touchpads sit two bytes further on");
+        Check(!pad.ParseSteam(Report(0), 20, out _, out _) && !pad.ParseSteam(Report(0, 0x7B), 54, out _, out _), "a short report or another kind is not a reading");
+
+        byte[] Status(params byte[] b) { var r = new byte[64]; b.CopyTo(r, 0); return r; }
+        pad.ReadSteamStatus(Status(0x43, 1, 98), 54);
+        Check(pad.Battery == 98 && !pad.Charging, "the pad's own battery report");
+        pad.ReadSteamStatus(Status(0x43, 2, 40), 54);
+        Check(pad.Battery == 40 && pad.Charging, "and charging");
+        Check(pad.ReadSteamStatus(Status(0x79, 1), 54) == false, "the puck says its pad has gone");
+        Check(pad.ReadSteamStatus(Report(0), 54) is null, "a state report is not a status report");
     }
 
     // The stick as a pointer: one formula for the launcher and the agent, the agent's
@@ -445,7 +510,7 @@ internal static class Program
     private static async Task Framing()
     {
         using var stream = new MemoryStream();
-        var hid = new HidPadSnapshot(true, "playstation", "Test pad", "device", new() { wButtons = XINPUT_GAMEPAD_A, sThumbLX = 12345 }, 42, 16, -4, 2.5, 2, true);
+        var hid = new HidPadSnapshot(true, "playstation", "Test pad", "device", new() { wButtons = XINPUT_GAMEPAD_A, sThumbLX = 12345 }, 42, 16, -4, 2.5, 2, true, Battery: 73, Charging: true);
         var source = new AgentReply(Protocol.Version, true, true, new() { Gamepad = new() { sThumbLY = -9000 } }, hid);
         await Protocol.Write(stream, source, CancellationToken.None);
         stream.Position = 0;

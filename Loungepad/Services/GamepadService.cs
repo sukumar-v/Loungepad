@@ -12,7 +12,7 @@ namespace Loungepad.Services;
 /// Two sources, one loop. Xbox pads come from XInput; everything else -- a DualSense, a Switch
 /// Pro controller, a generic HID pad -- comes from HidGamepadReader, already translated into
 /// XInput's shape. Whichever pad moved most recently is the one driving, and its family
-/// ("xbox", "playstation", "switch", "generic") is published so the UI can draw the right
+/// ("xbox", "playstation", "switch", "steam", "generic") is published so the UI can draw the right
 /// glyphs next to "Select".
 ///
 /// Two roles:
@@ -179,7 +179,7 @@ internal class GamepadService : IDisposable
 
     public bool Connected { get; private set; }
 
-    /// <summary>The family of the pad that last produced input: xbox, playstation, switch or generic.</summary>
+    /// <summary>The family of the pad that last produced input: xbox, playstation, switch, steam or generic.</summary>
     public string ActiveLayout { get; private set; } = "xbox";
     /// <summary>What that pad calls itself, for the toast.</summary>
     public string ActiveName { get; private set; } = "";
@@ -275,6 +275,34 @@ internal class GamepadService : IDisposable
         var anchorHid = default(NativeMethods.XINPUT_GAMEPAD);
         bool anchorXSet = false, anchorHidSet = false;
         long lastPadInputAt = long.MinValue / 2;
+        // A Steam Controller read here beside an input service that cannot see one (SteamBeside).
+        bool steamHere = false, anchorSteamSet = false;
+        var anchorSteam = default(NativeMethods.XINPUT_GAMEPAD);
+        var anchorBeside = default(NativeMethods.XINPUT_GAMEPAD);
+
+        // The service has every other pad and this process has the Steam Controller: whichever of
+        // them moved last is the HID reading, as it would be inside one reader.
+        HidPadSnapshot SteamBeside(in HidPadSnapshot other)
+        {
+            if (_hid?.Snapshot() is not { Present: true, Layout: "steam" } steam) { steamHere = false; anchorSteamSet = false; return other; }
+            if (!anchorSteamSet) { anchorSteam = steam.Pad; anchorSteamSet = true; }
+            bool moved = Moved(steam.Pad, anchorSteam) || steam.TouchFingers > 0 || steam.TouchClick;
+            if (moved) anchorSteam = steam.Pad;
+            bool otherMoved = other.Present && (Moved(other.Pad, anchorBeside) || other.TouchFingers > 0 || other.TouchClick);
+            if (otherMoved || !other.Present) anchorBeside = other.Pad;
+            if (moved || !other.Present) steamHere = true;
+            else if (otherMoved) steamHere = false;
+            return steamHere ? steam : other;
+        }
+
+        // A Steam Controller is a mouse and a keyboard of its own until it is told not to be. Told
+        // so for as long as this loop is what maps it, and left to itself where it is not: in a game
+        // that has the pad to itself, and over a desktop this process cannot reach.
+        void HoldSteamPads(bool hold)
+        {
+            if (_hid is not null) _hid.HoldSteamPads = hold;
+            if (ServiceInput is not null) ServiceInput.HoldPad = hold;
+        }
 
         // The right stick's scroll speed for the launcher page (see the right-stick section). Sent
         // when it changes, at most every 16 ms, and re-sent every 100 ms while it is not zero: the
@@ -318,6 +346,7 @@ internal class GamepadService : IDisposable
                 prevButtons = 0; repeat.Clear(); combos.Reset();
                 leftDown = rightDown = false; toggleDownAt = -1;
                 touch.Reset(); awaitNeutral = true;
+                HoldSteamPads(false);
                 Thread.Sleep(100);
                 continue;
             }
@@ -345,6 +374,8 @@ internal class GamepadService : IDisposable
             }
             bool xOk = rc == 0;
             var hid = remote?.Hid ?? _hid?.Snapshot() ?? default;
+            if (remote is { SteamPads: false }) hid = SteamBeside(hid);
+            else steamHere = false;
             bool hOk = hid.Present;
 
             if (!xOk && !hOk)
@@ -387,6 +418,9 @@ internal class GamepadService : IDisposable
             else if (xMoved && !hMoved) activeIsHid = false;
             if (activeIsHid && !hOk) activeIsHid = false;
             if (!activeIsHid && !xOk) activeIsHid = true;
+            // The service cannot see the pad in hand, so nothing of it goes through the service.
+            bool besideService = steamHere && activeIsHid;
+            if (ServiceInput is not null) ServiceInput.SendLocally = besideService;
 
             var state = activeIsHid ? new NativeMethods.XINPUT_STATE { Gamepad = hid.Pad } : xs;
             if (awaitNeutral)
@@ -416,10 +450,14 @@ internal class GamepadService : IDisposable
                 Volatile.Write(ref _lastPadTick, Environment.TickCount64);
             }
 
-            if (now >= nextBatteryPoll)
+            // A pad that reports its own charge says so within a few seconds of being switched on,
+            // which is after the first poll: taken as soon as it is there.
+            int? ownCharge = activeIsHid ? hid.Battery : null;
+            if (now >= nextBatteryPoll || (ownCharge is not null && CurrentBattery.Percent is null))
             {
                 nextBatteryPoll = now + 10_000;
-                var batt = ControllerBattery.Read(0, Connected, _activeHidInstance);
+                var batt = ownCharge is { } charge ? ControllerBattery.FromReport(charge, hid.Charging)
+                    : ControllerBattery.Read(0, Connected, _activeHidInstance);
                 if (batt != CurrentBattery)
                 {
                     CurrentBattery = batt;
@@ -434,6 +472,7 @@ internal class GamepadService : IDisposable
             // back on their own. The waking press is swallowed rather than delivered.
             if (Suspended)
             {
+                HoldSteamPads(true);   // its own pointer would light the screen again
                 ushort held = state.Gamepad.wButtons;
                 bool trig = state.Gamepad.bLeftTrigger >= TriggerThreshold
                          || state.Gamepad.bRightTrigger >= TriggerThreshold;
@@ -459,6 +498,7 @@ internal class GamepadService : IDisposable
             // could never fire.
             if (_capturing)
             {
+                HoldSteamPads(true);
                 ushort held = state.Gamepad.wButtons;
                 bool lt = state.Gamepad.bLeftTrigger >= TriggerThreshold, rt = state.Gamepad.bRightTrigger >= TriggerThreshold;
                 if (_captureStart)
@@ -498,6 +538,7 @@ internal class GamepadService : IDisposable
             // of the two ways to drive it. Outside a focused game, the joystick mouse switch
             // decides whether the pad drives desktop mouse and keyboard actions.
             bool serviceActive = launcherFg || (gameFocused ? MouseInGameNow(s) : s.GamepadMouseEnabled) || KeyboardOwnsPad;
+            HoldSteamPads(serviceActive || !gameFocused);
 
             ushort buttons = state.Gamepad.wButtons;
             ushort pressed = (ushort)(buttons & ~prevButtons);
@@ -812,7 +853,7 @@ internal class GamepadService : IDisposable
                 // from that stale place and threw the move away. All this process sends is the
                 // policy, "the stick is a mouse right now", which is what everything above decides
                 // (SetPointerPolicy). Without the service the pointer is moved from here as before.
-                bool agentPointer = remote?.PointerOwner == true;
+                bool agentPointer = remote?.PointerOwner == true && !besideService;
                 var (vx, vy) = StickPointer.Velocity(state.Gamepad.sThumbLX, state.Gamepad.sThumbLY, s.Deadzone, s.Sensitivity, s.AccelExponent, boost);
                 if (vx != 0 || vy != 0) SetInputMode("pointer");   // Moving the stick brings the pointer back.
                 if (agentPointer) mover.Reset();
@@ -1040,7 +1081,8 @@ internal class GamepadService : IDisposable
     /// The pad's own screenshot button, by family. A Sony pad's is Create (Share on a DualShock
     /// 4), which HidGamepadReader maps to Back because it is also the pad's View button; a Switch
     /// Pro's Capture has a bit of its own. Nothing for an Xbox pad, whose Share button Windows
-    /// never passes on, and nothing for a generic pad, which has no button that means this.
+    /// never passes on, nothing for a Steam Controller, which has none, and nothing for a generic
+    /// pad, which has no button that means this.
     /// </summary>
     private static ushort ShareMask(string layout) => layout switch
     {

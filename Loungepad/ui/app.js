@@ -3939,19 +3939,21 @@ function allSettingsRows() {
   rows.push(recordRow("Left click button", () => s.leftClickButton, v => set(() => s.leftClickButton = v), {
     picks: ["A", "B", "X", "Y", "LB", "RB", "LS", "RS"], single: true,
     hint: "Sends a real mouse click when the launcher is not focused",
-    unsetWarn: "Not set: the controller cannot click anything outside Loungepad. The DualSense touchpad still clicks when it is pressed.",
+    unsetWarn: "Not set: the controller cannot click anything outside Loungepad. A touchpad still clicks when it is pressed.",
     check: clickCheck(s.rightClickButton, "right click"),
   }));
   rows.push(recordRow("Right click button", () => s.rightClickButton, v => set(() => s.rightClickButton = v), {
     picks: ["A", "B", "X", "Y", "LB", "RB", "LS", "RS"], single: true,
-    unsetWarn: "Not set: the controller cannot right-click outside Loungepad. A two-finger touchpad press still does.",
+    unsetWarn: "Not set: the controller cannot right-click outside Loungepad. A two-finger touchpad press still does, or a Steam Controller's left touchpad.",
     check: clickCheck(s.leftClickButton, "left click"),
   }));
   rows.push(toggleRow("Hide pointer system-wide", "The pointer always hides inside the launcher on D-pad input; this extends it to the rest of Windows. Replaces the system cursors, so it is restored when Loungepad exits",
     () => s.hideCursorSystemWide, v => set(() => s.hideCursorSystemWide = v)));
   // A setting the host defaults to on: a settings file from before it has no key, and undefined
   // must read as on rather than off.
-  rows.push(toggleRow("Touchpad mouse", "DualSense and DualShock 4 as a laptop touchpad: one finger moves the pointer, two fingers scroll, pinch to zoom, press the pad to click (with two fingers down for a right click)",
+  rows.push(toggleRow("Touchpad mouse", padFamily === "steam"
+    ? "The Steam Controller's touchpads as a mouse: the right one moves the pointer and clicks when pressed, the left one scrolls and right-clicks when pressed"
+    : "DualSense and DualShock 4 as a laptop touchpad: one finger moves the pointer, two fingers scroll, pinch to zoom, press the pad to click (with two fingers down for a right click)",
     () => s.touchpadMouse !== false, v => set(() => s.touchpadMouse = v)));
   // Every touchpad setting defaults to on or to 1.0 on the host; a settings file from before one
   // existed has no key, and undefined must read as that default.

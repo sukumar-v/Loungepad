@@ -9,7 +9,7 @@ namespace Loungepad.Services;
 /// service does not have to know which kind of controller it is holding.
 /// </summary>
 /// <param name="Present">At least one HID pad is attached, whether or not it has said anything yet.</param>
-/// <param name="Layout">"playstation", "switch", "generic", or "xbox" for an Xbox pad read over
+/// <param name="Layout">"playstation", "switch", "steam", "generic", or "xbox" for an Xbox pad read over
 /// HID (the agent's Winlogon worker only): which glyphs the UI should draw.</param>
 /// <param name="Name">The product string, for the log and the toast.</param>
 /// <param name="InstanceId">The device node, so the Bluetooth battery lookup can find the pad's own radio.</param>
@@ -18,8 +18,12 @@ namespace Loungepad.Services;
 /// <param name="TouchSpread">How much further apart two fingers got since the last snapshot, in pad units. Drained by the read.</param>
 /// <param name="TouchFingers">Fingers on the touchpad right now, 0 to 2.</param>
 /// <param name="TouchClick">The touchpad is pressed down.</param>
+/// <param name="Battery">Charge in percent, from a pad that puts it in its own reports (a Steam
+/// Controller); null for every other, whose charge is looked up elsewhere (ControllerBattery).</param>
+/// <param name="Charging">On the cable, by the same report.</param>
 internal readonly record struct HidPadSnapshot(bool Present, string Layout, string Name, string? InstanceId,
-    NativeMethods.XINPUT_GAMEPAD Pad, long Seq, int TouchDx, int TouchDy, double TouchSpread, int TouchFingers, bool TouchClick);
+    NativeMethods.XINPUT_GAMEPAD Pad, long Seq, int TouchDx, int TouchDy, double TouchSpread, int TouchFingers, bool TouchClick,
+    int? Battery = null, bool Charging = false);
 
 /// <summary>What one report said about the touchpad: the fingers' travel since the previous report
 /// (their average), how much further apart two of them got, how many there are, and the click.</summary>
@@ -39,6 +43,11 @@ internal readonly record struct TouchSample(int Dx, int Dy, double Spread, int F
 ///
 /// Xbox pads also appear here as HID devices, marked with "IG_" in their path. Those are left to
 /// XInput, which has the Guide button and the battery; everything else is ours.
+///
+/// A Steam Controller is not a gamepad to Windows at all: a mouse, a keyboard and a vendor-defined
+/// collection its real reports arrive on. It is always read directly, on a thread per slot of its
+/// puck (QuietReader), never through Raw Input: registering for the vendor page would bring in
+/// every other device that uses it, and count the pad's 265 reports a second as user input.
 /// </summary>
 internal sealed class HidGamepadReader : IDisposable
 {
@@ -75,7 +84,34 @@ internal sealed class HidGamepadReader : IDisposable
         _xboxRaw = true;
         Register(hwnd);
     }
+    /// <summary>Pads read through a file handle on a thread of their own: every pad while quiet,
+    /// and a Steam Controller always.</summary>
     private readonly List<QuietReader> _quietReaders = new();
+    private bool _steamOnly;
+    /// <summary>Paths whose open failure has been logged: a Steam Controller's slot is tried again
+    /// on every refresh, once a second in the agent.</summary>
+    private readonly HashSet<string> _refused = new();
+    private volatile bool _holdSteamPads;
+
+    /// <summary>
+    /// Keep a Steam Controller from being a mouse and a keyboard of its own. Left alone the pad
+    /// moves the pointer, clicks and types arrow keys by itself ("lizard mode"), which beside this
+    /// program's own mapping is everything done twice. Whoever is mapping the pad holds this on;
+    /// off gives the pad its own behaviour back in about ten seconds, which is all a game that
+    /// does not know the pad would ever get from it. The pad's watchdog also takes it back by
+    /// itself when the holding stops, so a crash cannot leave the pad dead.
+    /// </summary>
+    public bool HoldSteamPads { get => _holdSteamPads; set => _holdSteamPads = value; }
+
+    /// <summary>
+    /// Read Steam Controllers and nothing else, with no Raw Input registration: the launcher beside
+    /// an input service from before it knew them (up to 1.12.1), which reads every other pad.
+    /// </summary>
+    public void ReadSteamPadsOnly()
+    {
+        _steamOnly = true;
+        RefreshDirectDevices();
+    }
 
     /// <summary>A pad arrived or left. Raised on the window thread.</summary>
     public event Action<string, string, bool>? PadChanged;
@@ -103,6 +139,7 @@ internal sealed class HidGamepadReader : IDisposable
         }
         _hwnd = IntPtr.Zero;
         _quiet = false;
+        _steamOnly = false;
     }
 
     /// <summary>
@@ -141,13 +178,16 @@ internal sealed class HidGamepadReader : IDisposable
     public void OnDeviceChange(IntPtr wParam, IntPtr lParam)
     {
         if (!_registered && !_quiet) return;
-        if (wParam.ToInt64() == HidNative.GIDC_ARRIVAL) { TryAdd(lParam); return; }
-        if (wParam.ToInt64() != HidNative.GIDC_REMOVAL) return;
+        if (wParam.ToInt64() == HidNative.GIDC_ARRIVAL) TryAdd(lParam);
+        else if (wParam.ToInt64() == HidNative.GIDC_REMOVAL) Remove(lParam);
+    }
 
+    private void Remove(IntPtr hDevice)
+    {
         HidPad? gone;
         lock (_lock)
         {
-            if (!_pads.Remove(lParam, out gone)) return;
+            if (!_pads.Remove(hDevice, out gone)) return;
             if (_last == gone) _last = null;
             Reconcile();
         }
@@ -157,6 +197,7 @@ internal sealed class HidGamepadReader : IDisposable
             _quietReaders.Remove(reader);
         }
         gone.Dispose();
+        if (!gone.Live) return;   // an empty slot of a Steam Controller's puck was never a pad
         InputLog.Info($"HID pad removed: {gone.Name}");
         PadChanged?.Invoke(gone.Layout, gone.Name, false);
     }
@@ -188,14 +229,17 @@ internal sealed class HidGamepadReader : IDisposable
             if (!_xboxRaw) Unregister();
 
             List<HidPad> pads;
-            lock (_lock) pads = _pads.Values.Where(p => !ThroughRawInput(p)).ToList();
+            lock (_lock) pads = _pads.Values.Where(p => !p.Direct && !ThroughRawInput(p)).ToList();
             foreach (var pad in pads) _quietReaders.Add(new QuietReader(this, pad));
             InputLog.Info($"HID pads: quiet mode, reading {pads.Count} pad(s) directly{(_xboxRaw ? ", Xbox pads through Raw Input" : "")}");
         }
         else
         {
-            foreach (var r in _quietReaders) r.Stop();
-            _quietReaders.Clear();
+            foreach (var r in _quietReaders.Where(r => !r.Pad.Direct).ToArray())
+            {
+                r.Stop();
+                _quietReaders.Remove(r);
+            }
             if (_hwnd != IntPtr.Zero) Register(_hwnd);
             InputLog.Info("HID pads: Raw Input registration back");
         }
@@ -215,7 +259,8 @@ internal sealed class HidGamepadReader : IDisposable
     }
 
     // Direct reads remain alive across focus changes and do not reset Windows' idle timer.
-    // Polling the device list also discovers hotplug while Raw Input is unregistered.
+    // Polling the device list also discovers hotplug while Raw Input is unregistered, and is the
+    // only way a Steam Controller's puck is ever discovered (its page is never registered for).
     public void RefreshDirectDevices()
     {
         uint count = 0;
@@ -225,15 +270,24 @@ internal sealed class HidGamepadReader : IDisposable
         uint got = HidNative.GetRawInputDeviceList(devices, ref count, size);
         if (got == unchecked((uint)-1)) return;
         var present = devices.Take((int)got).Where(d => d.dwType == HidNative.RIM_TYPEHID).Select(d => d.hDevice).ToHashSet();
+        // A direct reader whose device stopped answering (a sleep, a puck pulled and put back) has
+        // ended; the pad is opened afresh even when Windows gave it the same handle.
+        var ended = _quietReaders.Where(r => r.Pad.Direct && r.Ended).Select(r => r.Pad).ToHashSet();
+        foreach (var handle in _pads.Where(p => !present.Contains(p.Key) || ended.Contains(p.Value)).Select(p => p.Key).ToArray())
+            Remove(handle);
         foreach (var handle in present) TryAdd(handle);
-        foreach (var handle in _pads.Keys.Where(h => !present.Contains(h)).ToArray())
-            OnDeviceChange(new IntPtr(HidNative.GIDC_REMOVAL), handle);
     }
 
     /// <summary>A report read directly from a pad (quiet mode), on that pad's reader thread.</summary>
     private void OnDirectReport(HidPad pad, byte[] report, uint length, ushort[] usages)
     {
+        if (pad.Direct && pad.ReadSteamStatus(report, length) is { } connected)
+        {
+            if (!connected) SetLive(pad, false);
+            return;
+        }
         if (!pad.Parse(report, length, usages, out var state, out var t)) return;
+        if (!pad.Live) SetLive(pad, true);
         lock (_lock)
         {
             pad.State = state;
@@ -245,6 +299,29 @@ internal sealed class HidGamepadReader : IDisposable
             pad.TouchClick = t.Click;
             Adopt(pad, state, t);
         }
+    }
+
+    /// <summary>
+    /// A Steam Controller switched on or off. Its puck has four slots that are there whether or not
+    /// a controller is in them, so a slot counts as a pad only from its first report until the puck
+    /// says the controller has gone. What was held goes with it, or a pad switched off mid-press
+    /// would hold the button for ever.
+    /// </summary>
+    private void SetLive(HidPad pad, bool live)
+    {
+        lock (_lock)
+        {
+            if (pad.Live == live) return;
+            pad.Live = live;
+            pad.State = default;
+            pad.Anchored = false;
+            pad.TouchDx = pad.TouchDy = pad.TouchFingers = 0;
+            pad.TouchSpread = 0;
+            pad.TouchClick = false;
+            if (!live && _last == pad) _last = null;
+        }
+        InputLog.Info(live ? $"HID pad: {pad.Name} ({pad.Layout}, VID {pad.Vid:X4} PID {pad.Pid:X4}) connected" : $"HID pad: {pad.Name} disconnected");
+        PadChanged?.Invoke(pad.Layout, pad.Name, live);
     }
 
     /// <summary>
@@ -279,6 +356,12 @@ internal sealed class HidGamepadReader : IDisposable
         private readonly Thread _thread;
         private volatile bool _stop;
         private volatile uint _tid;
+        private volatile bool _ended;
+        /// <summary>The read has finished, whether it was stopped or the device went away.</summary>
+        public bool Ended => _ended;
+        /// <summary>How often a held Steam Controller is told again; its own watchdog takes the
+        /// setting back after about ten seconds (SDL and Steam both repeat it every three).</summary>
+        private const int HoldEveryMs = 2500;
 
         public QuietReader(HidGamepadReader owner, HidPad pad)
         {
@@ -291,17 +374,22 @@ internal sealed class HidGamepadReader : IDisposable
         public void Stop()
         {
             _stop = true;
-            uint tid = _tid;
-            if (tid != 0)
+            // Asked until it lands: a cancel sent between two reads cancels nothing, and an empty
+            // slot of a Steam Controller's puck never sends the report that would end the next one.
+            for (int i = 0; i < 30; i++)
             {
-                var h = HidNative.OpenThread(HidNative.THREAD_TERMINATE, false, tid);
-                if (h != IntPtr.Zero)
+                uint tid = _tid;
+                if (tid != 0)
                 {
-                    HidNative.CancelSynchronousIo(h);
-                    NativeMethods.CloseHandle(h);
+                    var h = HidNative.OpenThread(HidNative.THREAD_TERMINATE, false, tid);
+                    if (h != IntPtr.Zero)
+                    {
+                        HidNative.CancelSynchronousIo(h);
+                        NativeMethods.CloseHandle(h);
+                    }
                 }
+                if (_thread.Join(50)) return;
             }
-            _thread.Join(1500);
         }
 
         private void Run()
@@ -311,11 +399,21 @@ internal sealed class HidGamepadReader : IDisposable
             {
                 using var h = HidNative.CreateFile(_pad.Path, HidNative.GENERIC_READ, HidNative.FILE_SHARE_READ | HidNative.FILE_SHARE_WRITE,
                     IntPtr.Zero, HidNative.OPEN_EXISTING, 0, IntPtr.Zero);
+                // Writing needs a handle of its own, so a refusal costs the hold and not the pad.
+                using var hold = _pad.Direct ? HidNative.CreateFile(_pad.Path, HidNative.GENERIC_READ | HidNative.GENERIC_WRITE,
+                    HidNative.FILE_SHARE_READ | HidNative.FILE_SHARE_WRITE, IntPtr.Zero, HidNative.OPEN_EXISTING, 0, IntPtr.Zero) : null;
+                long nextHold = 0;
+                bool holdFailed = false;
                 if (h.IsInvalid)
                 {
-                    InputLog.Info($"HID pad: {_pad.Name}: cannot open for a direct read (error {Marshal.GetLastWin32Error()}); it will not wake the launcher");
+                    int error = Marshal.GetLastWin32Error();
+                    bool first;
+                    lock (_owner._refused) first = _owner._refused.Add(_pad.Path);
+                    if (first) InputLog.Info($"HID pad: {_pad.Name}: cannot open for a direct read (error {error}); "
+                        + (_pad.Direct ? "another program may be holding it" : "it will not wake the launcher"));
                     return;
                 }
+                lock (_owner._refused) _owner._refused.Remove(_pad.Path);
                 int len = Math.Max(_pad.InputReportLength, 64);
                 var buf = new byte[len];
                 var usages = new ushort[Math.Max(1, _pad.MaxUsages)];
@@ -328,11 +426,28 @@ internal sealed class HidGamepadReader : IDisposable
                         return;
                     }
                     if (got > 0 && !_stop) _owner.OnDirectReport(_pad, buf, got, usages);
+                    if (hold is null || !_pad.Live) continue;
+                    // 0.7 ms on this thread, between two reports 3.8 ms apart (Dec 23 2026).
+                    if (!_owner._holdSteamPads) nextHold = 0;
+                    else if (Environment.TickCount64 >= nextHold)
+                    {
+                        nextHold = Environment.TickCount64 + HoldEveryMs;
+                        if (!HidPad.SendHold(hold) && !holdFailed)
+                        {
+                            holdFailed = true;
+                            InputLog.Info($"HID pad: {_pad.Name}: cannot switch off its own mouse and keyboard (error {Marshal.GetLastWin32Error()})");
+                        }
+                    }
                 }
             }
             catch (Exception ex)
             {
                 if (!_stop) InputLog.Info($"HID pad: {_pad.Name}: direct read failed: {ex.Message}");
+            }
+            finally
+            {
+                _ended = true;
+                if (!_stop && _pad.Direct) _owner.SetLive(_pad, false);
             }
         }
     }
@@ -363,6 +478,7 @@ internal sealed class HidGamepadReader : IDisposable
 
         HidPad? pad;
         lock (_lock) _pads.TryGetValue(hDevice, out pad);
+        if (pad?.Direct == true) return;   // has a reader of its own
         // A pad that arrived without a WM_INPUT_DEVICE_CHANGE (they are not guaranteed) is
         // still worth reading; add it on its first report.
         pad ??= TryAdd(hDevice);
@@ -439,10 +555,10 @@ internal sealed class HidGamepadReader : IDisposable
     {
         lock (_lock)
         {
-            if (_pads.Count == 0) return default;
-            var p = _last ?? _pads.Values.FirstOrDefault(x => !x.Shadowed) ?? _pads.Values.First();
+            var p = _last ?? _pads.Values.FirstOrDefault(x => x.Live && !x.Shadowed) ?? _pads.Values.FirstOrDefault(x => x.Live);
+            if (p is null) return default;
             var snap = new HidPadSnapshot(true, p.Layout, p.Name, p.InstanceId, p.State, _seq,
-                p.TouchDx, p.TouchDy, p.TouchSpread, p.TouchFingers, p.TouchClick);
+                p.TouchDx, p.TouchDy, p.TouchSpread, p.TouchFingers, p.TouchClick, p.Battery, p.Charging);
             if (drainTouch)
             {
                 p.TouchDx = 0;
@@ -458,12 +574,13 @@ internal sealed class HidGamepadReader : IDisposable
         lock (_lock) if (_pads.ContainsKey(hDevice)) return _pads[hDevice];
 
         HidPad? pad;
-        try { pad = HidPad.Open(hDevice, IncludeXbox); }
+        try { pad = HidPad.Open(hDevice, IncludeXbox, _steamOnly); }
         catch (Exception ex) { InputLog.Info($"HID pad: could not open device: {ex.Message}"); return null; }
         if (pad is null) return null;
 
         lock (_lock) { _pads[hDevice] = pad; Reconcile(); }
-        if (_quiet && !ThroughRawInput(pad)) _quietReaders.Add(new QuietReader(this, pad));
+        if (pad.Direct || (_quiet && !ThroughRawInput(pad))) _quietReaders.Add(new QuietReader(this, pad));
+        if (pad.Direct) return pad;   // announced when a controller turns out to be there (SetLive)
         InputLog.Info($"HID pad: {pad.Name} ({pad.Layout}, VID {pad.Vid:X4} PID {pad.Pid:X4}, {pad.ButtonCount} buttons)");
         PadChanged?.Invoke(pad.Layout, pad.Name, true);
         return pad;
@@ -492,6 +609,15 @@ internal sealed class HidPad : IDisposable
     /// is on the cable, this one is on Bluetooth): its reports keep its state current and nothing
     /// else -- they never become the reading and never add touch travel.</summary>
     public bool Shadowed { get; set; }
+    /// <summary>A Steam Controller: read through a file handle whatever the reader's mode, since
+    /// Raw Input is never asked for it.</summary>
+    public bool Direct { get; private set; }
+    /// <summary>There is a controller here. Always, but for a slot of a Steam Controller's puck.</summary>
+    public bool Live { get; set; } = true;
+    /// <summary>Charge in percent and whether it is on the cable, from a Steam Controller's own
+    /// report; null until it has sent one, and for every other pad.</summary>
+    public int? Battery { get; private set; }
+    public bool Charging { get; private set; }
 
     /// <summary>Are two instances one physical pad? Same vendor and product, and not two different
     /// serials: a serial is compared by its hex digits, so "0C:27:56:5B:1C:5B" is "0c27565b1c5b",
@@ -688,6 +814,143 @@ internal sealed class HidPad : IDisposable
         return true;
     }
 
+    /* ---- the Steam Controller (2026) ----
+
+       Vendor reports, in the layout SDL's driver for it reads (SDL_hidapi_steam_triton.c, zlib
+       licence; Valve calls the pad "Triton"). Checked on the user's own through the puck, Dec 23
+       2026: 54-byte 0x42 reports, 265 a second, still or not.
+
+         0x42 (0x45 over Bluetooth)   the state: a counter, 32 button bits, two triggers (0..32767),
+                                      two sticks (up positive), the left and the right touchpad
+                                      (x, y up positive, pressure), then motion, which is not read
+         0x47                         the same with two more bytes in front of the touchpads
+         0x43                         the battery: how it is charging, then percent
+         0x79, 0x46                   the puck: 1 the controller has gone, 2 it is there
+
+       The first Steam Controller (2015, 28DE:1102 and 1142) speaks another protocol and is not read. */
+    private const uint ValveVid = 0x28DE;
+    private const ushort SteamPadUsage = 1;
+    internal static bool IsSteamPad(uint vid, uint pid) => vid == ValveVid
+        && pid is 0x1302 or 0x1303 or 0x1304 or 0x1305;   // the cable, Bluetooth, and the two pucks
+
+    /// <summary>
+    /// The touchpads in a DualSense's units, which is what the gestures are tuned in: 37 to a
+    /// millimetre, so a pad 34.5 mm across is about 1280 rather than 65536.
+    /// </summary>
+    private const double SteamPadUnits = 1280.0 / 65536;
+
+    /// <summary>
+    /// Anything a Steam Controller sends that is not its state. True or false for the puck saying a
+    /// controller is there or gone, true for a battery report, null for a report that is not one.
+    /// </summary>
+    internal bool? ReadSteamStatus(byte[] r, uint length)
+    {
+        switch (r[0])
+        {
+            case 0x43 when length >= 3:
+                Charging = r[1] is 2 or 4;   // charging, or full and still on the cable
+                Battery = Math.Min(r[2], (byte)100);
+                return true;
+            case 0x79 or 0x46 when length >= 2:
+                return r[1] != 1;
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>Which touchpad the touch in progress belongs to: 0 none, 1 the right, 2 the left.</summary>
+    private int _steamTouch;
+
+    /// <summary>
+    /// A Steam Controller's state. The right touchpad is one finger on a laptop's and the left one
+    /// is two, which gives the pair what the gestures already do with one pad: the right moves the
+    /// pointer, its press is a click; the left scrolls and coasts, its press is a right click.
+    ///
+    /// One of them at a time. The left landing takes over from the right, as a second finger does;
+    /// the right landing during a left touch waits for it to lift, and then to be put down again,
+    /// or a scroll would end in a jump of the pointer.
+    /// </summary>
+    internal bool ParseSteam(byte[] r, uint length, out NativeMethods.XINPUT_GAMEPAD pad, out TouchSample touch)
+    {
+        pad = default;
+        touch = default;
+        int pads = r[0] switch { 0x42 or 0x45 => 18, 0x47 => 20, _ => 0 };
+        if (pads == 0 || length < pads + 12) return false;
+
+        uint b = BitConverter.ToUInt32(r, 2);
+        ushort buttons = 0;
+        if ((b & 0x00000001) != 0) buttons |= NativeMethods.XINPUT_GAMEPAD_A;
+        if ((b & 0x00000002) != 0) buttons |= NativeMethods.XINPUT_GAMEPAD_B;
+        if ((b & 0x00000004) != 0) buttons |= NativeMethods.XINPUT_GAMEPAD_X;
+        if ((b & 0x00000008) != 0) buttons |= NativeMethods.XINPUT_GAMEPAD_Y;
+        if ((b & 0x00000020) != 0) buttons |= NativeMethods.XINPUT_GAMEPAD_RIGHT_THUMB;
+        if ((b & 0x00000040) != 0) buttons |= NativeMethods.XINPUT_GAMEPAD_START;   // the right of the two small buttons
+        if ((b & 0x00000200) != 0) buttons |= NativeMethods.XINPUT_GAMEPAD_RIGHT_SHOULDER;
+        if ((b & 0x00000400) != 0) buttons |= NativeMethods.XINPUT_GAMEPAD_DPAD_DOWN;
+        if ((b & 0x00000800) != 0) buttons |= NativeMethods.XINPUT_GAMEPAD_DPAD_RIGHT;
+        if ((b & 0x00001000) != 0) buttons |= NativeMethods.XINPUT_GAMEPAD_DPAD_LEFT;
+        if ((b & 0x00002000) != 0) buttons |= NativeMethods.XINPUT_GAMEPAD_DPAD_UP;
+        if ((b & 0x00004000) != 0) buttons |= NativeMethods.XINPUT_GAMEPAD_BACK;    // the left one
+        if ((b & 0x00008000) != 0) buttons |= NativeMethods.XINPUT_GAMEPAD_LEFT_THUMB;
+        if ((b & 0x00010000) != 0) buttons |= NativeMethods.XINPUT_GAMEPAD_GUIDE;   // Steam
+        if ((b & 0x00080000) != 0) buttons |= NativeMethods.XINPUT_GAMEPAD_LEFT_SHOULDER;
+        // The four grip buttons (0x80, 0x100, 0x20000, 0x40000) and "..." (0x10) have nothing in
+        // XInput's shape to be, and are not read.
+        pad.wButtons = buttons;
+        pad.bLeftTrigger = (b & 0x08000000) != 0 ? (byte)255 : SteamTrigger(BitConverter.ToInt16(r, 6));
+        pad.bRightTrigger = (b & 0x00800000) != 0 ? (byte)255 : SteamTrigger(BitConverter.ToInt16(r, 8));
+        pad.sThumbLX = BitConverter.ToInt16(r, 10);
+        pad.sThumbLY = BitConverter.ToInt16(r, 12);
+        pad.sThumbRX = BitConverter.ToInt16(r, 14);
+        pad.sThumbRY = BitConverter.ToInt16(r, 16);
+
+        ref var left = ref _contacts[0];
+        ref var right = ref _contacts[1];
+        bool leftDown = (b & 0x02000000) != 0, rightDown = (b & 0x00200000) != 0;
+        bool leftLanded = leftDown && left.Id < 0, rightLanded = rightDown && right.Id < 0;
+        if ((_steamTouch == 1 && !rightDown) || (_steamTouch == 2 && !leftDown)) _steamTouch = 0;
+        if (leftLanded) _steamTouch = 2;
+        else if (rightLanded && _steamTouch == 0) _steamTouch = 1;
+        var (lx, ly) = SteamTravel(ref left, leftDown, r, pads);
+        var (rx, ry) = SteamTravel(ref right, rightDown, r, pads + 6);
+        touch = _steamTouch switch
+        {
+            1 => new TouchSample(rx, ry, 0, 1, (b & 0x00400000) != 0),
+            2 => new TouchSample(lx, ly, 0, 2, (b & 0x04000000) != 0),
+            _ => default,
+        };
+        return true;
+    }
+
+    private static byte SteamTrigger(short v) => (byte)(Math.Max(v, (short)0) >> 7);
+
+    /// <summary>A finger's travel on one touchpad since the last report, down positive like a
+    /// DualSense's; none for the report it lands on.</summary>
+    private static (int Dx, int Dy) SteamTravel(ref Contact c, bool down, byte[] r, int at)
+    {
+        if (!down) { c.Id = -1; return default; }
+        int x = (int)Math.Round(BitConverter.ToInt16(r, at) * SteamPadUnits);
+        int y = -(int)Math.Round(BitConverter.ToInt16(r, at + 2) * SteamPadUnits);
+        var travel = c.Id < 0 ? default : (x - c.X, y - c.Y);
+        c.Id = 0; c.X = x; c.Y = y;
+        return travel;
+    }
+
+    /// <summary>
+    /// Tell a Steam Controller to stop being a mouse and a keyboard: feature report 1, "set
+    /// settings" (0x87), one setting of three bytes, number 9 (lizard mode) to 0 (off).
+    /// </summary>
+    internal static bool SendHold(Microsoft.Win32.SafeHandles.SafeFileHandle h)
+    {
+        if (h.IsInvalid) return false;
+        var m = new byte[64];
+        m[0] = 1; m[1] = 0x87; m[2] = 3; m[3] = 9;
+        return HidNative.HidD_SetFeature(h, m, (uint)m.Length);
+    }
+
+    /// <summary>A Steam Controller with no device behind it, for the tests.</summary>
+    internal static HidPad SteamForTest() => new() { Direct = true, Live = false, Layout = "steam", Name = "Steam Controller" };
+
     private static short Axis8(byte v, bool invert)
     {
         double t = (v - 127.5) / 127.5;
@@ -741,7 +1004,7 @@ internal sealed class HidPad : IDisposable
         return ("generic", SonyMap);
     }
 
-    public static HidPad? Open(IntPtr hDevice, bool includeXbox = false)
+    public static HidPad? Open(IntPtr hDevice, bool includeXbox = false, bool steamOnly = false)
     {
         // What kind of device, and is it one of ours?
         var info = new HidNative.RID_DEVICE_INFO { cbSize = 32 };
@@ -755,8 +1018,11 @@ internal sealed class HidPad : IDisposable
         }
         finally { Marshal.FreeHGlobal(pInfo); }
         if (info.dwType != HidNative.RIM_TYPEHID) return null;
-        if (info.usUsagePage != HidNative.USAGE_PAGE_GENERIC
-            || (info.usUsage != HidNative.USAGE_JOYSTICK && info.usUsage != HidNative.USAGE_GAMEPAD)) return null;
+        bool steam = IsSteamPad(info.dwVendorId, info.dwProductId)
+            && info.usUsagePage == HidNative.USAGE_PAGE_VENDOR && info.usUsage == SteamPadUsage;
+        if (steamOnly && !steam) return null;
+        if (!steam && (info.usUsagePage != HidNative.USAGE_PAGE_GENERIC
+            || (info.usUsage != HidNative.USAGE_JOYSTICK && info.usUsage != HidNative.USAGE_GAMEPAD))) return null;
 
         var path = DeviceName(hDevice);
         if (path is null) return null;
@@ -778,6 +1044,17 @@ internal sealed class HidPad : IDisposable
 
         var pad = new HidPad { _preparsed = preparsed, Vid = info.dwVendorId, Pid = info.dwProductId, InstanceId = InstanceIdOf(path), Path = path,
             Bluetooth = IsBluetooth(path), Serial = SerialString(path) ?? "" };
+        if (steam)
+        {
+            // Nothing in the descriptor to parse beyond the report's length. The puck's slots all
+            // carry the puck's name, so the pad is given its own.
+            pad.Direct = true;
+            pad.Live = false;
+            pad.Layout = "steam";
+            pad.Name = "Steam Controller";
+            if (HidNative.HidP_GetCaps(preparsed, out var caps) == HidNative.HIDP_STATUS_SUCCESS) pad.InputReportLength = caps.InputReportByteLength;
+            return pad;
+        }
         (pad.Layout, pad._map) = LayoutFor(info.dwVendorId, info.dwProductId, xinput);
         pad.Name = ProductString(path) ?? $"{pad.Layout} controller {info.dwVendorId:X4}:{info.dwProductId:X4}";
         if (!pad.ReadCaps()) { pad.Dispose(); return null; }
@@ -849,6 +1126,7 @@ internal sealed class HidPad : IDisposable
         pad = default;
         touch = default;
         if (length == 0) return false;
+        if (Direct) return ParseSteam(report, length, out pad, out touch);
         if (_sony is { } sony && ParseSony(sony, report, length, out pad, out touch)) return true;
         if (report[0] != _reportId) return false;
 
@@ -983,7 +1261,7 @@ internal sealed class HidPad : IDisposable
 
     // ---- naming ----
 
-    private static string? DeviceName(IntPtr hDevice)
+    internal static string? DeviceName(IntPtr hDevice)
     {
         uint chars = 0;
         if (HidNative.GetRawInputDeviceInfo(hDevice, HidNative.RIDI_DEVICENAME, IntPtr.Zero, ref chars) != 0 || chars == 0) return null;

@@ -160,6 +160,7 @@ const BTN_NAMES = {
   xbox: { A: "A", B: "B", X: "X", Y: "Y", LB: "LB", RB: "RB", LT: "LT", RT: "RT", View: "View", Menu: "Menu", LS: "LS", RS: "RS", Guide: "the Xbox button" },
   playstation: { A: "Cross", B: "Circle", X: "Square", Y: "Triangle", LB: "L1", RB: "R1", LT: "L2", RT: "R2", View: "Create", Menu: "Options", LS: "L3", RS: "R3", Guide: "the PS button" },
   switch: { A: "B", B: "A", X: "Y", Y: "X", LB: "L", RB: "R", LT: "ZL", RT: "ZR", View: "−", Menu: "+", LS: "the left stick", RS: "the right stick", Guide: "Home" },
+  steam: { A: "A", B: "B", X: "X", Y: "Y", LB: "L1", RB: "R1", LT: "L2", RT: "R2", View: "View", Menu: "Menu", LS: "L3", RS: "R3", Guide: "the Steam button" },
   generic: { A: "the bottom face button", B: "the right face button", X: "the left face button", Y: "the top face button", LB: "L1", RB: "R1", LT: "L2", RT: "R2", View: "Select", Menu: "Start", LS: "L3", RS: "R3", Guide: "Home" },
   keyboard: { A: "Enter", B: "Esc", X: "X", Y: "Y", LB: "[", RB: "]", LT: "LT", RT: "RT", View: "/", Menu: "M", LS: "LS", RS: "RS", Guide: "Guide", Hide: "H" },
 };
@@ -264,6 +265,11 @@ const GLYPH = {
                `<path d="M15 5.5h10M15 9.5h10M15 13.5h10" fill="none" stroke="var(--ink)" stroke-width="2.2" stroke-linecap="round"/>`,
   minus: `<path d="M12 20h16" stroke="#fff" stroke-width="3" stroke-linecap="round"/>`,
   plus: `<path d="M12 20h16M20 12v16" stroke="#fff" stroke-width="3" stroke-linecap="round"/>`,
+  // Steam's ringed valve, as on the button in the middle of a Steam Controller.
+  steam: `<circle cx="20" cy="20" r="12" fill="none" stroke="#fff" stroke-width="2"/>` +
+         `<circle cx="24" cy="16" r="3.6" fill="none" stroke="#fff" stroke-width="2"/>` +
+         `<circle cx="15.2" cy="24.4" r="2.7" fill="none" stroke="#fff" stroke-width="2"/>` +
+         `<path d="M8.6 21.8l4 1.7M17.4 22.8l3.9-4" stroke="#fff" stroke-width="2" stroke-linecap="round"/>`,
   home: `<path d="M11 19.5 20 11.5l9 8V28a1 1 0 0 1-1 1h-5.5v-6h-5v6H12a1 1 0 0 1-1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>`,
 };
 
@@ -301,6 +307,18 @@ const BUTTON_ART = {
     View: () => disc("#1B1B1F", GLYPH.minus, DISC_RING),
     Menu: () => disc("#1B1B1F", GLYPH.plus, DISC_RING),
     Guide: () => disc("#1B1B1F", GLYPH.home, DISC_RING),
+  },
+  // A Steam Controller's letters are where an Xbox pad's are, in white on black.
+  steam: {
+    A: () => disc(DISC_DARK, svgText(20, "A", 20, "#fff"), DISC_RING),
+    B: () => disc(DISC_DARK, svgText(20, "B", 20, "#fff"), DISC_RING),
+    X: () => disc(DISC_DARK, svgText(20, "X", 20, "#fff"), DISC_RING),
+    Y: () => disc(DISC_DARK, svgText(20, "Y", 20, "#fff"), DISC_RING),
+    LB: () => pill("L1"), RB: () => pill("R1"), LT: () => pill("L2"), RT: () => pill("R2"),
+    LS: () => pill("L3"), RS: () => pill("R3"),
+    View: () => disc(DISC_DARK, GLYPH.view, DISC_RING),
+    Menu: () => disc(DISC_DARK, GLYPH.lines, DISC_RING),
+    Guide: () => disc(DISC_DARK, GLYPH.steam, DISC_RING),
   },
   generic: {
     A: () => diamond("bottom"), B: () => diamond("right"), X: () => diamond("left"), Y: () => diamond("top"),

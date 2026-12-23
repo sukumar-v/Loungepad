@@ -51,10 +51,10 @@ function onboardSteps() { return ONB_STEPS.filter(s => s.show()); }
 
 /* What the pad in hand calls its middle button. */
 function guideTitle() {
-  return { xbox: "The Xbox button", playstation: "The PS button" }[padFamily] || "The Home button";
+  return { xbox: "The Xbox button", playstation: "The PS button", steam: "The Steam button" }[padFamily] || "The Home button";
 }
 
-const PAD_FAMILY_NAMES = { xbox: "Xbox controller", playstation: "PlayStation controller", switch: "Switch controller", generic: "Controller" };
+const PAD_FAMILY_NAMES = { xbox: "Xbox controller", playstation: "PlayStation controller", switch: "Switch controller", steam: "Steam Controller", generic: "Controller" };
 
 /* How to get back to Loungepad once it has stepped aside, in the words of the combo in force. */
 function comeBackText() {

@@ -20,6 +20,7 @@ internal sealed class DesktopWorker
     private InputProfile _profile = new();
     private long _lastClient, _nextDevices, _nextHealth;
     private bool _remoteActive, _remoteMove, _remoteWheel, _desktopCurrent;
+    private bool _remoteHold = true;
     private AgentReply? _latest;
     private readonly NeutralInputGate _gate = new();
     private int _xboxIndex;
@@ -192,6 +193,7 @@ internal sealed class DesktopWorker
             // a secure desktop. Nothing about a stick movement crosses the pipe any more. The
             // touch travel is left in the reader for the next reply: the touchpad is still the
             // launcher's.
+            _hid.HoldSteamPads = _remoteHold;
             if ((_remoteMove || _remoteWheel) && _gate.Armed)
             {
                 long captured = Stopwatch.GetTimestamp();
@@ -220,6 +222,8 @@ internal sealed class DesktopWorker
             if (_mapping) { _mapper!.ResetInput(); _gate.Reset(); _mapping = false; }
         }
         else if (_gate.Accept(snapshot)) { _mapper!.Update(snapshot, Now()); _mapping = true; }
+        // A Steam Controller is kept from being its own mouse only while something here maps it.
+        _hid.HoldSteamPads = _mapping;
         _mapMax = Math.Max(_mapMax, Ms(map));
         ReportHealth(now);
     }
@@ -280,7 +284,7 @@ internal sealed class DesktopWorker
             }
             catch (DllNotFoundException) { break; }
         }
-        return _latest = new(Protocol.Version, _desktop == "Default", present, xbox, _hid.Snapshot(drainTouch), PointerOwner: true);
+        return _latest = new(Protocol.Version, _desktop == "Default", present, xbox, _hid.Snapshot(drainTouch), PointerOwner: true, SteamPads: true);
     }
 
     private async Task Serve()
@@ -337,7 +341,7 @@ internal sealed class DesktopWorker
         if (!DesktopApi.IsCurrent("Default")) throw new IOException("Desktop changed");
         if (!_remoteActive) { _mapper!.Relinquish(); _gate.Reset(); _remoteActive = true; }
         _lastClient = Environment.TickCount64;
-        _remoteMove = request.MovePointer; _remoteWheel = request.ScrollWheel;
+        _remoteMove = request.MovePointer; _remoteWheel = request.ScrollWheel; _remoteHold = request.HoldPad ?? true;
         if (request.Profile is { } profile && profile != _profile)
         {
             MachineInputSettings.Save(profile); _profile = profile;
@@ -348,7 +352,7 @@ internal sealed class DesktopWorker
         if (!_gate.Accept(snapshot))
         {
             _injector.Release();
-            return new(Protocol.Version, true, false, default, default, PointerOwner: true);
+            return new(Protocol.Version, true, false, default, default, PointerOwner: true, SteamPads: true);
         }
         var events = request.Events.Select(e => e.ToNative()).ToArray();
         if (events.Length > 0) _injector.Send(events);

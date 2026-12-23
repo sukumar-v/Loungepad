@@ -4338,7 +4338,7 @@ public class UiBridge
         };
     }
 
-    /// <summary>A press, and the family of the pad it came from: xbox, playstation, switch or generic.</summary>
+    /// <summary>A press, and the family of the pad it came from: xbox, playstation, switch, steam or generic.</summary>
     public void PushPadEvent(string button, string layout) => Push(new { type = "pad", button, layout });
 
     /// <summary>The pad in use changed, or was picked up again after a pause. The page redraws its legends from it.</summary>
